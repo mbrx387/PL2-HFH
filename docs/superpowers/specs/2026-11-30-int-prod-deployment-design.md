@@ -9,7 +9,7 @@ because the HFH did not have a server for us yet. The HFH has now provisioned
 one. From here on:
 
 - **INT** = the existing own server. Gets every PR and every merge to `main`.
-  Test data, test users.
+  Keeps its current data and users as they are (no clean-up after go-live).
 - **PROD** = the new HFH server. Gets only merges to `main` (after INT was green
   with the same commit), plus manual rollbacks. Real data, real users.
 
@@ -114,6 +114,8 @@ Playwright e2e, backup script, Uptime Kuma/Netdata).
    (hostname, port 2223, internal IP, passthrough, no subdomains, client IP
    caveat), add the import cron + backup cron to the PROD setup, and fix the
    statement "backup.sh only on INT" (it is now `scripts/backup_db.sh`).
+   Remove the step "replace real users on INT with test users" and the
+   "Testdaten und Testnutzer" row — INT stays as is.
    Update `README.md`/`nginx/README.md` where they say `projekthfh.tech` is
    the only host.
 8. CI stays green: `ruff`, `pytest`, Playwright e2e, `nginx -t` for both
@@ -163,8 +165,9 @@ Playwright e2e, backup script, Uptime Kuma/Netdata).
    `scp` → `pg_restore --clean --if-exists` on PROD's `app-db` before the
    first full start; delete the dump files on both servers afterwards.
    Keycloak is **not** copied — real users get new accounts on PROD.
-   After PROD is live (my call): on INT, replace real Keycloak users with
-   test users and clear the mail history table, so INT really is test data.
+   **INT is left as is** after go-live (user's decision): its data, Keycloak
+   users and mail history stay untouched. Neither the plan nor
+   `docs/BETRIEB.md` includes a step to clean up INT.
 6. **Switch on:** set `PUBLIC_HOST_PROD`, run "Build & Deploy" manually with
    the current `main` SHA, check `/healthz`, HSTS, `/idp/admin/` → 404, login
    and roles in the browser; only then share the address.
