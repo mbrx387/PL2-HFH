@@ -335,7 +335,7 @@ login-pflichtig, sobald `AUTH_ENABLED=true`).
 ## 8. Server-Inbetriebnahme
 
 Es gibt zwei Server: **INT** (`projekthfh.tech`, bekommt jeden PR) und
-**PROD** (HFH-Server, bekommt nur Merges nach `main`, erst nachdem INT mit
+**PROD** (HFH-Server `v2202610444932546348.hotsrv.de`, bekommt nur Merges nach `main`, erst nachdem INT mit
 demselben Commit grün ist). Ablauf, Namen der Secrets und die Einrichtung des
 HFH-Servers: [`docs/BETRIEB.md`](docs/BETRIEB.md). Die Schritte unten gelten
 für **beide** Server, jeweils mit eigener `.env`.

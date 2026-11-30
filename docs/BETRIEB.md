@@ -6,9 +6,9 @@ Keycloak, certbot):
 | | **INT** | **PROD** |
 |---|---|---|
 | Server | bisheriger self-hosted Linux-Server | Server der HFH |
-| Adresse | `https://projekthfh.tech` | HFH-Domain (unten `DOMAIN_PROD`) |
+| Adresse | `https://projekthfh.tech` | `https://v2202610444932546348.hotsrv.de` |
 | Bekommt | jeden PR **und** jeden Merge nach `main` | nur Merges nach `main` |
-| Daten | Testdaten und Testnutzer | echte Daten und Nutzer |
+| Daten | bisheriger Datenbestand, bleibt unverändert | echte Daten und Nutzer |
 | GitHub-Environment | `INT` | `PROD` (nur Branch `main`) |
 
 ```
@@ -46,12 +46,31 @@ lehnt Großbuchstaben in Benutzernamen ab, deshalb dort `-prod`.
 
 **PROD wird über `PUBLIC_HOST_PROD` eingeschaltet.** Solange diese Variable
 fehlt, überspringen `deploy-prod`, der PROD-Teil von `uptime.yml` und der
-PROD-Import in `GetDataFromAPI.yml` ihre Arbeit. Erst setzen, wenn Phase 1 bis 3
+PROD-Ablage der CSV in `GetDataFromAPI.yml` ihre Arbeit. Erst setzen, wenn Phase 1 bis 3
 erledigt sind.
 
 ---
 
 ## Phase 1: HFH-Server prüfen (nur lesen)
+
+**Was die HFH vorgegeben hat (2026-11-30)**
+
+| | Wert |
+|---|---|
+| Hostname | `v2202610444932546348.hotsrv.de` → `62.83.74.19` (öffentlich, gemeinsame IPv4, kein eigener DNS-Eintrag nötig) |
+| SSH | Port `2223` auf der gemeinsamen IPv4 (→ `SSH_PORT_PROD`) |
+| Port 80 | für diesen Hostnamen an den Container `10.241.155.111:80` weitergeleitet |
+| Port 443 | TLS-Passthrough an `10.241.155.111:443` – unser nginx hält das Zertifikat, certbot läuft im Container |
+| Subdomains | keine – Monitoring (Uptime Kuma, Netdata) läuft nur auf INT, PROD prüft `uptime.yml` |
+| Client-IP | wegen des Passthrough sieht nginx die IP des HFH-Proxys, nicht die der Besucher (nur Logs betroffen) |
+
+**Zuerst – ohne das geht nichts weiter:** Docker muss im Container laufen.
+```bash
+docker run --rm hello-world
+docker volume create probe && docker run --rm -v probe:/d alpine touch /d/x && docker volume rm probe
+```
+Scheitert das (Nesting oder Storage-Treiber fehlt), hier stoppen und die
+HFH-IT um Docker-Nesting oder eine VM bitten.
 
 Erst wenn alle Punkte erfüllt sind, geht es mit Phase 2 weiter.
 
@@ -61,7 +80,7 @@ Erst wenn alle Punkte erfüllt sind, geht es mit Phase 2 weiter.
 - [ ] Datenschutz: In Keycloak liegen personenbezogene Daten (Namen, E-Mail).
       Verfahrensverzeichnis und Zuständigkeit klären.
 - [ ] Ist Let's Encrypt erlaubt, oder sind HFH-Zertifikate Pflicht (z. B. DFN/HARICA)?
-- [ ] Wer legt den DNS-Eintrag `DOMAIN_PROD` an?
+- [ ] Schließt das Container-Backup der HFH `/var/backups/pl2-hfh` ein, und wie wird ein Restore angefragt?
 
 **System**
 ```bash
@@ -75,11 +94,11 @@ env | grep -i proxy                        # Muss ein Proxy benutzt werden?
 
 **Netz von außen** (vom Laptop)
 ```bash
-nc -vz <host> 22; nc -vz <host> 80; nc -vz <host> 443
+nc -vz v2202610444932546348.hotsrv.de 2223; nc -vz v2202610444932546348.hotsrv.de 80; nc -vz v2202610444932546348.hotsrv.de 443
 ```
 - [ ] SSH ist auch **aus GitHub Actions** erreichbar. Die Runner-IP-Bereiche
       sind groß und wechseln, eine Allowlist reicht dafür nicht. Test: einmal
-      einen Workflow mit `ssh-keyscan <host>` laufen lassen.
+      einen Workflow mit `ssh-keyscan -p 2223 v2202610444932546348.hotsrv.de` laufen lassen.
 
 **Netz nach außen** (vom Server)
 ```bash
@@ -91,7 +110,7 @@ curl -sI https://download.docker.com | head -1
 
 **DNS und SSH**
 ```bash
-dig +short <DOMAIN_PROD>; dig CAA <HFH-Domain>     # CAA leer oder mit letsencrypt.org
+dig +short v2202610444932546348.hotsrv.de; dig CAA hotsrv.de   # 2026-11-30: 62.83.74.19, kein CAA
 sudo sshd -T | grep -Ei 'passwordauthentication|permitrootlogin|^port|allowusers|allowgroups'
 ```
 
@@ -162,12 +181,14 @@ Werte von INT übernehmen. Die Werte trägst nur du ein.
 
 | Schlüssel | PROD-Wert |
 |---|---|
-| `APP_PUBLIC_URL` | `https://<DOMAIN_PROD>`, daraus entsteht `PUBLIC_HOST` automatisch |
-| `ALLOWED_ORIGINS` | `https://<DOMAIN_PROD>` |
-| `KC_HOSTNAME` | `https://<DOMAIN_PROD>/idp` |
-| `OIDC_ISSUER` | `https://<DOMAIN_PROD>/idp/realms/hfh-pflege` |
+| `APP_PUBLIC_URL` | `https://v2202610444932546348.hotsrv.de`, daraus entsteht `PUBLIC_HOST` automatisch |
+| `ALLOWED_ORIGINS` | `https://v2202610444932546348.hotsrv.de` |
+| `KC_HOSTNAME` | `https://v2202610444932546348.hotsrv.de/idp` |
+| `OIDC_ISSUER` | `https://v2202610444932546348.hotsrv.de/idp/realms/hfh-pflege` |
 | `SECRET_KEY`, `APP_DB_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD` | neu |
 | `OIDC_CLIENT_SECRET` | nach dem Realm-Import aus Keycloak (README, Abschnitt 8) |
+| `KEYCLOAK_ADMIN_CLIENT_SECRET` | Secret des Clients `pflege-finder-admin` (Benutzerverwaltung; fehlt es, warnt der Deploy) |
+| `MONITORING_SUBDOMAINS` | nicht setzen (nur INT: `true`) |
 
 ### 3.3 Zertifikat, Keycloak, Daten
 1. **Repo und Übergangszertifikat** (als `<SSH_USER>-prod`):
@@ -178,36 +199,46 @@ Werte von INT übernehmen. Die Werte trägst nur du ein.
    ./scripts/generate_dev_cert.sh
    ```
 2. **certbot** wie in [`nginx/README.md`](../nginx/README.md), Abschnitt 7
-   („Einrichtung auf einem neuen Server“), mit `--cert-name <DOMAIN_PROD>`.
+   („Einrichtung auf einem neuen Server“), mit `--cert-name v2202610444932546348.hotsrv.de`.
    Danach `certbot renew --dry-run`.
 3. **Keycloak:** Inbetriebnahme wie im README, Abschnitt 8. Redirect-URIs und
-   Web-Origins des Clients `pflege-finder` auf `https://<DOMAIN_PROD>`.
+   Web-Origins des Clients `pflege-finder` auf `https://v2202610444932546348.hotsrv.de`.
    Master-Realm mit persönlichen Admins und OTP.
-4. **Datenumzug (einmalig):** Wenn die echten Daten heute auf INT liegen:
+4. **Datenumzug (einmalig, nur `pflegedb`):** Die Anwendungsdaten kommen
+   von INT. Keycloak wird **nicht** kopiert – ein Dump trüge die
+   Client-Secrets, Realm-Schlüssel und Admin-Zugänge von INT nach PROD.
+   Nutzer bekommen auf PROD neue Konten (Punkt 3).
    ```bash
    # INT
-   docker compose exec -T app-db      pg_dump -U pl2 -Fc pflegedb > app.dump
-   docker compose exec -T keycloak-db pg_dump -U keycloak -Fc keycloak > kc.dump
-   # per scp auf PROD kopieren, VOR dem ersten Keycloak-Start einspielen:
-   docker compose up -d app-db keycloak-db
-   docker compose exec -T app-db      pg_restore -U pl2 -d pflegedb --clean --if-exists < app.dump
-   docker compose exec -T keycloak-db pg_restore -U keycloak -d keycloak --clean --if-exists < kc.dump
+   docker compose exec -T app-db pg_dump -U pl2 -Fc pflegedb > app.dump
+   # per scp auf PROD kopieren, dann auf PROD:
+   docker compose up -d app-db
+   docker compose exec -T app-db pg_restore -U pl2 -d pflegedb --clean --if-exists < app.dump
    ```
-   Danach die Dumps auf beiden Servern löschen. Anschließend auf INT die echten
-   Nutzer durch Testnutzer ersetzen, denn auf INT läuft ungeprüfter PR-Code.
-5. **Backup:** `backup.sh` liegt bisher nur auf INT. Ohne Secrets ins Repo
-   holen, auf PROD per Cron täglich ausführen und eine Kopie außerhalb des
-   Servers ablegen.
+   Danach die Dumps auf beiden Servern löschen. INT bleibt, wie es ist.
+5. **Cron-Jobs** (als root, im Projektordner):
+   ```bash
+   ./scripts/setup_import_cron.sh      # CSV-Import sonntags 02:00 UTC
+   mkdir -p /var/log/pl2-hfh
+   printf '%s\n' '30 3 * * * root /opt/pl2-hfh/scripts/backup_db.sh >> /var/log/pl2-hfh/backup.log 2>&1' \
+     > /etc/cron.d/pl2-hfh-backup      # tägliches Datenbank-Backup
+   ```
+   `scripts/backup_db.sh` schreibt nach `/var/backups/pl2-hfh` (14 Tage).
+   Die Kopie außerhalb des Servers übernimmt das Container-Backup der HFH.
+6. **Monitoring:** `MONITORING_SUBDOMAINS` in der PROD-`.env` **nicht**
+   setzen. Uptime Kuma und Netdata laufen nur auf INT (dort
+   `MONITORING_SUBDOMAINS=true`). PROD prüft `uptime.yml` täglich von außen;
+   optional einen Kuma-Monitor auf INT für `https://v2202610444932546348.hotsrv.de/healthz` anlegen.
 
 ### 3.4 Einschalten
-1. Variable **`PUBLIC_HOST_PROD`** = `<DOMAIN_PROD>` setzen.
+1. Variable **`PUBLIC_HOST_PROD`** = `v2202610444932546348.hotsrv.de` setzen.
 2. Actions → „Build & Deploy“ → *Run workflow* mit dem aktuellen `main`-Commit
    (voller SHA). Das ist der erste PROD-Deploy.
 3. Von außen prüfen:
    ```bash
-   curl -fsS https://<DOMAIN_PROD>/healthz
-   curl -sI https://<DOMAIN_PROD>/ | grep -i -E 'strict-transport|location'
-   curl -s -o /dev/null -w '%{http_code}\n' https://<DOMAIN_PROD>/idp/admin/   # 404
+   curl -fsS https://v2202610444932546348.hotsrv.de/healthz
+   curl -sI https://v2202610444932546348.hotsrv.de/ | grep -i -E 'strict-transport|location'
+   curl -s -o /dev/null -w '%{http_code}\n' https://v2202610444932546348.hotsrv.de/idp/admin/   # 404
    ```
    Login im Browser und die Rollen (Lesen / Redaktion / Admin) testen.
 4. Erst danach die PROD-Adresse an die Nutzer geben.
@@ -242,7 +273,7 @@ wartenden bleibt nur der neueste, ältere werden abgebrochen und brauchen ein Re
 |---|---|
 | automatisch | Sicherheitsupdates (`unattended-upgrades`), certbot-Timer |
 | monatlich | `apt full-upgrade` und Neustart im Wartungsfenster, erst INT, dann PROD. Dependabot-PRs mergen (laufen über INT) |
-| quartalsweise | Backup von PROD auf INT zurückspielen und testen. Liste prüfen, wer SSH auf PROD und Admin in Keycloak hat |
+| quartalsweise | Ein Backup von PROD auf einem Wegwerf-Rechner (lokales Docker, nicht INT) zurückspielen und testen. Liste prüfen, wer SSH auf PROD und Admin in Keycloak hat |
 | jährlich und beim Ausscheiden eines Teammitglieds | `SSH_PRIVATE_KEY_PROD` rotieren (neues Paar, `authorized_keys` und Secret tauschen) |
 
 **Störungen**

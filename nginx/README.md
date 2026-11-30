@@ -154,7 +154,7 @@ nginx/
 ### `templates/sites/default.conf.template` – der Wegweiser
 
 Derselbe Wegweiser läuft auf **INT** (`projekthfh.tech`) und **PROD**
-(HFH-Domain). Deshalb steht der Hostname nicht fest in der Datei, sondern als
+(`v2202610444932546348.hotsrv.de`). Deshalb steht der Hostname nicht fest in der Datei, sondern als
 `${PUBLIC_HOST}`:
 
 ```
@@ -178,6 +178,25 @@ Die Datei hat vier Blöcke (`server`), oben in der Datei kurz beschrieben:
 2. **Unbekannte Hosts:** abweisen, ohne das Zertifikat zu zeigen.
 3. **Port 443, `www.`:** auf die Hauptadresse umleiten.
 4. **Port 443, `${PUBLIC_HOST}` und `localhost`:** die eigentliche Anwendung.
+
+### `templates/monitoring/` – Monitoring-Subdomains, nur INT
+
+`kuma.${PUBLIC_HOST}` und `netdata.${PUBLIC_HOST}` (Uptime Kuma, Netdata, mit
+Basic-Auth aus `htpasswd.monitoring`) sowie die Umleitungen `/kuma` und
+`/netdata` liegen in eigenen Templates. Der Schalter
+`MONITORING_SUBDOMAINS` in der Server-`.env` entscheidet:
+
+| | `MONITORING_SUBDOMAINS` | Ergebnis |
+|---|---|---|
+| INT | `true` | Subdomains und Umleitungen aktiv |
+| PROD | nicht gesetzt | `docker-entrypoint.d/40-monitoring-toggle.sh` löscht die gerenderten Dateien; der HFH-Hostname hat keine Subdomains |
+
+`nginx.conf` und Block 4 binden die Dateien per Glob ein – fehlen sie, ist
+das gültig. Der Deploy führt den Schalter vor jedem Reload erneut aus.
+
+**Prüfen (lokal und in CI):** `./scripts/check_nginx_config.sh` rendert beide
+Varianten mit dem Image aus `docker-compose.yml` und prüft `nginx -t` sowie die
+erwarteten Hostnamen. Braucht Docker.
 
 | Einstellung | Bedeutung |
 |---|---|
@@ -349,7 +368,7 @@ Hook hat kopiert und nginx neu geladen. Von außen liefern `projekthfh.tech` und
 1. **DNS:** `kuma.projekthfh.tech` als A/AAAA-Record auf die Server-IP legen.
 2. **nginx:** Port-80-Server um die Subdomain ergänzen (damit die
    ACME-Challenge ausgeliefert wird) und eigenen 443-Server-Block anlegen –
-   siehe `conf.d/default.conf` (Block 1 und Block 5). Danach
+   siehe `templates/monitoring/monitoring.conf.template`. Danach
    `docker compose exec nginx nginx -t` und Reload.
 3. **certbot:** bestehende SANs aus `certbot certificates` übernehmen und die
    Subdomain anhängen:
@@ -408,9 +427,9 @@ sparsam nutzen.
    certbot certonly --webroot -w /opt/pl2-hfh/nginx/acme-challenge \
      --cert-name projekthfh.tech -d projekthfh.tech -d www.projekthfh.tech \
      --deploy-hook /etc/letsencrypt/renewal-hooks/deploy/pl2-hfh-nginx.sh
-   # PROD (HFH-Domain; -d www.… nur, wenn es den www-Namen im DNS gibt)
+   # PROD (HFH-Hostname, ohne www. - dafuer gibt es keinen DNS-Eintrag)
    certbot certonly --webroot -w /opt/pl2-hfh/nginx/acme-challenge \
-     --cert-name <DOMAIN_PROD> -d <DOMAIN_PROD> \
+     --cert-name v2202610444932546348.hotsrv.de -d v2202610444932546348.hotsrv.de \
      --deploy-hook /etc/letsencrypt/renewal-hooks/deploy/pl2-hfh-nginx.sh
    ```
    Der Hook ersetzt dabei das Übergangszertifikat und lädt nginx neu.
