@@ -1,5 +1,5 @@
-# Autor: Gabriel Pfuner (github.com/3mg4)
 #!/usr/bin/env bash
+# Autor: Gabriel Pfuner (github.com/3mg4)
 
 set -Eeuo pipefail
 
