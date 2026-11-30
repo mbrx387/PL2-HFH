@@ -134,6 +134,12 @@ jobs:
               echo "Siehe .env.example und README.md, Abschnitt 8."
               exit 1
             fi
+            # Nicht beim Start erzwungen (die App startet auch ohne), aber die
+            # Benutzerverwaltung braucht den Service-Account - nur warnen.
+            admin_secret="$(grep -E '^KEYCLOAK_ADMIN_CLIENT_SECRET=' .env | tail -n1 | cut -d= -f2-)"
+            case "$admin_secret" in
+              ""|change-me) echo "::warning::Benutzerverwaltung in der App funktioniert ohne KEYCLOAK_ADMIN_CLIENT_SECRET nicht." ;;
+            esac
             for cert in nginx/certs/fullchain.pem nginx/certs/privkey.pem; do
               if [ ! -s "$cert" ]; then
                 echo "::error::$cert fehlt - nginx startet ohne TLS-Zertifikat nicht."
@@ -169,6 +175,18 @@ jobs:
                 echo "::warning::nginx liest $target aus '$src' statt aus $expected (Override-Datei?) - siehe nginx/README.md, Abschnitt 8."
               fi
             done
+            # nginx bindet nginx/htpasswd.monitoring als Datei ein. Fehlt sie,
+            # legt Docker an ihrer Stelle einen Ordner an. Auf Servern ohne
+            # Monitoring (PROD) reicht eine leere Datei; scripts/setup_monitoring.sh
+            # ueberschreibt sie auf INT mit echten Zugangsdaten.
+            if [ -d nginx/htpasswd.monitoring ]; then
+              echo "::error::nginx/htpasswd.monitoring ist ein Ordner - entfernen und scripts/setup_monitoring.sh ausfuehren."
+              exit 1
+            fi
+            if [ ! -e nginx/htpasswd.monitoring ]; then
+              : > nginx/htpasswd.monitoring
+              chmod 644 nginx/htpasswd.monitoring
+            fi
             # Nur nötig, falls das GHCR-Package NICHT public ist:
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             docker compose --profile sso pull
@@ -181,6 +199,9 @@ jobs:
             # fehl, bricht der Deploy ab und die laufende Konfiguration bleibt.
             docker compose exec -T -e NGINX_ENTRYPOINT_QUIET_LOGS=1 nginx \
               /docker-entrypoint.d/20-envsubst-on-templates.sh
+            # Danach wie beim Start: Monitoring-Subdomains nur mit
+            # MONITORING_SUBDOMAINS=true behalten (INT), sonst entfernen (PROD).
+            docker compose exec -T nginx /docker-entrypoint.d/40-monitoring-toggle.sh
             docker compose exec -T nginx nginx -t
             docker compose exec -T nginx nginx -s reload
             docker image prune -f
