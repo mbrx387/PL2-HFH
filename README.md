@@ -2,17 +2,17 @@
 
 Entwicklung einer Datenbank zur Bedarfsermittlung pflegender Angehöriger.
 
-Dieses Repository enthält das **Grundgerüst** der Webanwendung: Sie zeigt
-Pflege- und Beratungsstellen in Deutschland als filterbare Liste mit
-Checkboxen an. Nutzer:innen wählen beliebig viele Stellen aus und lösen
-darüber eine E-Mail über ihr **eigenes, lokal konfiguriertes Mailprogramm**
-aus (Outlook, Apple Mail, Thunderbird, Web-Mail-Client des Betriebssystems
-…) – der Server verschickt selbst keine Mails.
+Die Anwendung bietet ein durchsuchbares und filterbares Verzeichnis von
+Pflege- und Beratungsstellen, rollenbasierte Datenpflege, eine Übersicht sowie
+die Vorbereitung und Dokumentation von BCC-E-Mail-Übergaben. E-Mails werden
+über das **eigene, lokal konfigurierte Mailprogramm** ausgelöst (Outlook,
+Apple Mail, Thunderbird oder ein anderes konfiguriertes Mailprogramm) – der
+Server verschickt selbst keine E-Mails. Quelldaten werden separat per
+ETL-CSV-Import in die Datenbank übernommen.
 
-Dieses Dokument beschreibt vor allem **wie und warum** die Anwendung so
-aufgebaut und gehostet ist. Das war der hier zu erbringende Teil des
-Projekts; Datenmodell/Fachlogik werden im Team weiter ausgebaut (siehe
-[Nächste Schritte](docs/ROADMAP.md)).
+Dieses Dokument beschreibt Funktionen, Architektur und Betrieb der Anwendung.
+Den aktuellen Umsetzungsstand und geplante Arbeiten hält die
+[Roadmap](docs/ROADMAP.md) fest.
 
 ---
 
@@ -21,12 +21,16 @@ Projekts; Datenmodell/Fachlogik werden im Team weiter ausgebaut (siehe
 | Frage | Entscheidung | Warum |
 |---|---|---|
 | Framework | **FastAPI (Python)** | Klein, schnell erlernbar, automatische OpenAPI-Doku unter `/api/docs`, native Typvalidierung (Pydantic), asynchron-fähig, sehr verbreitet – gute Basis für ein Hochschulprojekt mit wechselnden Mitwirkenden. |
-| Datenhaltung | **PostgreSQL über SQLAlchemy**, Tabellen `centers`, `services` und `center_services`; initialisiert aus dem ETL-CSV-Import | Persistente Daten und eine gemeinsame Datenquelle für App und Importjob. PostgreSQL bleibt nur im internen Compose-Netzwerk erreichbar. |
-| Frontend | **Server-gerenderte Jinja2-Seite + Vanilla JS**, kein SPA-Framework | Kein Build-Schritt, kein Node-Toolchain-Overhead im Container, niedrige Einstiegshürde fürs Team, für den beschriebenen Funktionsumfang (Liste + Checkboxen + Filter) ausreichend. |
-| Mailversand | **`mailto:`-Link im Browser** statt serverseitigem SMTP-Versand | Erfüllt die Vorgabe „über die eigene Standardmailbox versenden“ exakt, UND: der Server verarbeitet dadurch keine SMTP-Zugangsdaten, protokolliert keine E-Mail-Inhalte und hat keinen Angriffsvektor „Mailrelay-Missbrauch“. Sicherheits- und Datenschutzvorteil in einem. |
-| Containerisierung | **Docker Compose** (nicht Swarm/Kubernetes) | Ein Ubuntu-Server, überschaubare Last, kleines Team. Docker Compose deckt „App + Reverse Proxy (+ optional SSO)“ vollständig ab, ohne die Betriebskomplexität eines Cluster-Orchestrators. Migration zu Swarm/K8s bleibt möglich, ist aber aktuell nicht gerechtfertigt (siehe Abschnitt 4). |
+| Datenhaltung | **PostgreSQL über SQLAlchemy**, Kerntabellen `centers`, `services` und `center_services`; Schema aus `db/init/`, Befüllung per ETL-CSV-Import | Persistente Daten und eine gemeinsame Datenquelle für App und Importjob. Zusätzlich speichert `mail_history` die Übergaben an das Mailprogramm. PostgreSQL bleibt nur im internen Compose-Netzwerk erreichbar. |
+| Frontend | **Server-gerenderte Jinja2-Seite + Vanilla JS**, kein SPA-Framework | Kein Build-Schritt, kein Node-Toolchain-Overhead im Container, niedrige Einstiegshürde fürs Team; ausreichend für Verzeichnis, Dashboard, Datenpflege und E-Mail-Funktionen. |
+| Mailversand | **`mailto:`-Link im Browser** statt serverseitigem SMTP-Versand | Erfüllt die Vorgabe „über die eigene Standardmailbox versenden“ exakt, UND: der Server verarbeitet dadurch keine SMTP-Zugangsdaten und hat keinen Angriffsvektor „Mailrelay-Missbrauch“. Sicherheits- und Datenschutzvorteil in einem. Seit AP5 ermittelt der Server die Adressen, teilt sie in BCC-Gruppen (max. 20) und dokumentiert jede Übergabe an das Mailprogramm in `mail_history` ([Details](docs/AP5_EMAIL_HISTORY.md)). |
+| Containerisierung | **Docker Compose** (nicht Swarm/Kubernetes) | Ein Ubuntu-Server, überschaubare Last, kleines Team. Docker Compose deckt App, Reverse Proxy, Keycloak (Profil `sso`) und optionales Monitoring ab, ohne die Betriebskomplexität eines Cluster-Orchestrators. Migration zu Swarm/K8s bleibt möglich, ist aber aktuell nicht gerechtfertigt (siehe Abschnitt 4). |
 | Netzwerk-Exposition | **Nginx als TLS-Reverse-Proxy**, App-Container nur intern erreichbar | HTTPS-Terminierung, Security-Header, Rate-Limiting an einer zentralen Stelle statt in der Anwendung; die FastAPI-App selbst ist vom Host/Internet aus nicht direkt erreichbar. |
-| Login/SSO | **Aktiv**: OpenID Connect gegen **Keycloak** (`docker-compose`-Profil `sso`), erzwungen über eine App-Middleware | Kein selbstgebautes Login (Passwort-Handling, Brute-Force-Schutz etc. sind fehleranfällig) – ein etablierter Open-Source-IdP übernimmt das. Details/Betrieb siehe [Abschnitt 5](#5-sicherheitskonzept) und [Roadmap](docs/ROADMAP.md). |
+| Login/SSO | **Aktiv**: OpenID Connect gegen **Keycloak** (`docker-compose`-Profil `sso`), erzwungen über eine App-Middleware | Kein selbstgebautes Login (Passwort-Handling, Brute-Force-Schutz etc. sind fehleranfällig) – ein etablierter Open-Source-IdP übernimmt das. Details/Betrieb siehe [Abschnitt 5](#5-sicherheitskonzept) und [Abschnitt 8](#8-server-inbetriebnahme). |
+
+Die ausführliche technische Bewertung der Datenhaltung (verglichene Optionen,
+Bewertungsmatrix, Schema-Entscheidung, Import-Weg) steht in
+[docs/TECHNISCHE_BEWERTUNG_DATENBANK.md](docs/TECHNISCHE_BEWERTUNG_DATENBANK.md) (Issue #29).
 
 ---
 
@@ -43,7 +47,11 @@ PL2-HFH/
 │   ├── security.py               # Security-Header-Middleware
 │   ├── auth.py                   # OIDC-Login (Keycloak), Login-Pflicht-Middleware
 │   ├── gunicorn_worker.py        # Proxy-Header-fähiger Uvicorn-Worker (siehe auth.py)
-│   ├── routers/centers.py        # GET /api/centers, /api/bundeslaender
+│   ├── routers/centers.py        # Suche/Filter, Anlegen/Ändern, Deaktivieren
+│   ├── routers/mail.py           # AP5: /api/mail/prepare, /api/mail/handoff, /api/mail-history
+│   ├── mail_service.py           # AP5: Adressen aus der DB, BCC-Aufteilung, mailto:-Link
+│   ├── mail_models.py            # AP5: Tabelle mail_history (+ sicheres Anlegen beim Start)
+│   ├── mail_schemas.py           # AP5: Pydantic-Schemas der Mail-API
 │   ├── data/pflegestellen.csv    # versionierter Ausgangs-/Demo-Datensatz
 │   ├── templates/index.html      # Oberfläche (Übersicht, Einrichtungen, Datenpflege, E-Mail, Historie)
 │   ├── static/css/style.css      # Design aus dem früheren Entwurf frontend/
@@ -61,12 +69,15 @@ PL2-HFH/
 ├── scripts/generate_dev_cert.sh  # Self-signed Zertifikat für lokale Tests
 ├── scripts/certbot-deploy-hook.sh # certbot: Zertifikat kopieren + nginx neu laden
 ├── tests/                        # Pytest (API, Auth-Middleware, Fail-Fast-Checks)
+├── e2e/                          # Playwright-E2E-Tests (Browser), eigene Test-DB per Docker
 ├── .github/workflows/deploy.yml  # CI: Lint + Tests -> Image-Build -> INT (jeder PR) -> PROD (Merge)
 ├── .github/workflows/deploy-server.yml  # Deploy-Schritte per SSH, gemeinsam für INT und PROD
+├── .github/workflows/playwright.yml # CI: E2E-Tests mit Playwright
 ├── .github/workflows/uptime.yml  # tägliche Prüfung von außen (INT + PROD)
 ├── docker-compose.yml
 ├── pyproject.toml                # ruff/pytest-Konfiguration
 ├── requirements-dev.txt
+├── requirements-e2e.txt          # zusätzlich für E2E: playwright, pytest-playwright, pytest-html
 ├── .env.example
 ├── docs/BETRIEB.md               # INT/PROD: Ablauf, Einrichtung HFH-Server, Runbook
 └── docs/ROADMAP.md               # Umgesetzter Stand / nächste Schritte
@@ -75,12 +86,18 @@ PL2-HFH/
 ## 3. Datenquelle
 
 `app/data/pflegestellen.csv` ist ein versionierter Ausgangs-/Demo-Datensatz.
-Der wöchentliche ETL-Workflow importiert neue Daten transaktional mit
-`db/import_centers.sql` in die persistente PostgreSQL-Datenbank `app-db`.
-Die Web-App liest direkt aus denselben Tabellen; sie lädt oder überschreibt
-die Daten nicht beim Start. `unsere_id` wird als stabile `centers.id`
-übernommen. Das PostgreSQL-Volume `app-db-data` bleibt über Container-Neustarts
-erhalten.
+Der wöchentliche ETL-Workflow (`GetDataFromAPI`) legt die neue CSV per SCP auf
+dem Server ab; ein Server-Cron (`scripts/import_latest_centers.sh`) importiert
+sie transaktional mit `db/import_centers.sql` in die persistente
+PostgreSQL-Datenbank `app-db`. Manuell gepflegte Einrichtungen
+(`manuell_gepflegt`, Issue #85) werden dabei weder überschrieben noch
+dupliziert; IDs ab 1.000.000 sind manuellen Einträgen vorbehalten und brechen
+den Import ab, falls sie in der CSV auftauchen. Die Web-App liest direkt aus
+denselben Tabellen; sie lädt oder überschreibt die Daten nicht beim Start.
+`unsere_id` wird als stabile `centers.id` übernommen. Das PostgreSQL-Volume
+`app-db-data` bleibt über Container-Neustarts erhalten.
+Details zu Import-Cronjob und Datenbank-Backups stehen in
+[ImportSkript.md](docs/ImportSkript.md).
 
 ## 4. Hosting-Konzept
 
@@ -115,7 +132,7 @@ Internet
 
 **Warum Docker Compose statt Docker Swarm/Kubernetes?**
 Wir haben einen einzelnen Server, ein kleines Team und einen überschaubaren
-Funktionsumfang (eine Web-App + Reverse Proxy, perspektivisch + SSO). Ein
+Funktionsumfang (eine Web-App + Reverse Proxy und Keycloak im Profil `sso`). Ein
 Cluster-Orchestrator bringt hier nur zusätzliche Betriebskomplexität
 (Multi-Node-Netzwerke, Secrets-Management, Rolling-Update-Mechanik) ohne
 echten Nutzen – es gibt nichts zu skalieren oder auszufallsichern. Docker
@@ -141,8 +158,7 @@ Timeouts) – Standardmuster für FastAPI-Deployments.
 
 Da personenbezogene/institutionelle Kontaktdaten (E-Mail-Adressen von
 Beratungsstellen) verarbeitet werden und die Anwendung öffentlich erreichbar
-sein wird, war Sicherheit von Anfang an Teil des Grundgerüsts, nicht
-nachträglich aufgesetzt:
+ist, ist Sicherheit Teil der Architektur:
 
 - **HTTPS/TLS**: Terminierung in nginx. Auf dem Server stellt **certbot**
   das Let's-Encrypt-Zertifikat aus und verlängert es (Webroot-Methode über
@@ -156,8 +172,13 @@ nachträglich aufgesetzt:
   in der Anwendung selbst gesetzt (`app/security.py`) – unabhängig vom
   Auth-Konzept sinnvoll.
 - **Kein serverseitiger Mailversand**: Der `mailto:`-Ansatz bedeutet, es
-  gibt keine SMTP-Zugangsdaten im System, keine serverseitige Mail-Historie
-  und keinen Vektor für Mailrelay-Missbrauch/Spam über die Anwendung.
+   gibt keine SMTP-Zugangsdaten im System und keinen Vektor für
+  Mailrelay-Missbrauch/Spam über die Anwendung. Seit AP5 speichert die
+  Tabelle `mail_history` Betreff, Text, BCC-Adressen und die angemeldete
+  Person jeder Übergabe an das Mailprogramm. Lesen dürfen alle angemeldeten
+  Rollen mit `read_centers` (`reader`, `editor`, `admin`). Eine automatische
+  Aufbewahrungs- oder Löschfrist ist nicht implementiert (siehe
+  [AP5_EMAIL_HISTORY.md](docs/AP5_EMAIL_HISTORY.md)).
 - **Least Privilege im Container**: Der App-Container läuft als
   Non-Root-User, das Dateisystem ist `read_only` (nur `/tmp` beschreibar via
   `tmpfs`), Ressourcenlimits (CPU/RAM) sind gesetzt.
@@ -175,6 +196,12 @@ nachträglich aufgesetzt:
   sind nur der Login-Flow selbst (`/auth/*`), statische Assets und
   `/healthz`. Kein selbstgebautes Passwort-Handling: Authentifizierung,
   Brute-Force-Schutz, Passwort-Reset laufen komplett über Keycloak.
+- **Rollen und Berechtigungen**: Die App prüft Berechtigungen serverseitig.
+  `reader` darf lesen; `editor` und `admin` dürfen zusätzlich Einrichtungen
+  anlegen, ändern und deaktivieren. E-Mail-Funktionen und -Historie stehen
+  allen drei Rollen mit `read_centers` offen. Der App-`admin` erhält keine
+  zusätzliche Benutzerverwaltung; Benutzerkonten und Gruppenzuordnungen werden
+  in Keycloak verwaltet.
 - **Fail-fast statt fail-open**: Ist `AUTH_ENABLED=true` (Default) gesetzt,
   aber OIDC nicht vollständig konfiguriert, **startet die App absichtlich
   gar nicht** – lieber ein sofort sichtbarer Fehler beim Start als eine
@@ -188,17 +215,23 @@ nachträglich aufgesetzt:
 ## 6. Bekannte Einschränkungen (aktueller Stand)
 
 - `mailto:`-Links haben in der Praxis ein Längenlimit (abhängig vom
-  Mailprogramm, z.B. Outlook ~1.800–2.000 Zeichen). Bei sehr großer Auswahl
-  kann das an Grenzen stoßen – Warnhinweis/Split ist als nächster Schritt
-  vorgesehen.
-- Der Login-Zustand liegt nur im signierten Session-Cookie, es gibt keinen
-  serverseitigen Session-Store. Ein einzelner Login lässt sich damit nicht
-  vorzeitig serverseitig widerrufen (nur über Keycloak selbst, „Sessions
-  beenden“ in der Admin-Konsole).
-- Es gibt noch keine Rollen-/Rechteprüfung – jeder erfolgreiche Keycloak-
-  Login hat vollen Zugriff auf alle Funktionen. Für ein reines
-  Beratungsstellen-Verzeichnis vertretbar, sollte aber vor produktivem
-  Einsatz mit sensibleren Daten überdacht werden.
+    Mailprogramm, z.B. Outlook ~1.800–2.000 Zeichen). Seit AP5 teilt der
+  Server große Auswahlen in BCC-Gruppen mit höchstens 20 Adressen und
+  höchstens 1.800 Zeichen Linklänge (`MAIL_MAX_MAILTO_LENGTH`); jede Gruppe
+  wird per eigenem Klick geöffnet. Ob die Mail im Mailprogramm tatsächlich
+  abgeschickt wurde, kann die Anwendung nicht feststellen – die Historie
+  dokumentiert die Übergabe. Den tatsächlichen Versand bestätigt die Person
+  danach in der Versandhistorie von Hand („Versendet“/„Nicht versendet“).
+- Der Login-Zustand liegt nur im signierten Session-Cookie; einen
+  serverseitigen Session-Store gibt es nicht. Das Cookie hat eine Laufzeit
+  von 30 Minuten und wird bei Nutzung erneuert. Die App prüft die aktuelle
+  Keycloak-Sitzung oder den Kontostatus nicht bei jeder Anfrage erneut.
+  Deshalb widerruft das Beenden einer Keycloak-Sitzung oder Deaktivieren eines
+  Kontos ein bereits ausgestelltes App-Cookie nicht notwendigerweise sofort;
+  die lokale App-Abmeldung löscht das Cookie.
+- Die Berechtigungen sind rollenbasiert (siehe Abschnitt 5), aber die
+  Benutzerverwaltung ist nicht in der App aktiviert und erfolgt über die
+  Keycloak-Konsole.
 - Nutzerbezogene Zustände (z.B. „gemerkte Auswahl über Sessions hinweg“) gibt
   es noch nicht. Die Verzeichnisdaten selbst liegen persistent in PostgreSQL.
 
@@ -266,6 +299,36 @@ AUTH_ENABLED=false uvicorn app.main:app --reload
 ruff check . && pytest
 ```
 
+**E2E-Tests mit Playwright** (bedienen die echte Oberfläche in Chromium; laufen
+in CI über `.github/workflows/playwright.yml`):
+
+```bash
+pip install -r app/requirements.txt -r requirements-e2e.txt
+python -m playwright install chromium                     # einmalig
+docker compose -f e2e/docker-compose.e2e.yml up -d --wait  # isolierte Test-DB
+pytest e2e                                                # startet die App selbst (Port 8800)
+pytest e2e --headed --slowmo 300                          # zum Zuschauen
+docker compose -f e2e/docker-compose.e2e.yml down -v
+```
+
+- **Nie gegen echte Daten:** eigene Compose-Datei/-Projekt (`pl2-hfh-e2e`),
+  Datenbank `pflegedb_e2e` auf `127.0.0.1:55432` ohne persistentes Volume, keine
+  `.env`. Zeigt `E2E_DATABASE_URL` nicht auf eine lokale `*_e2e`-Datenbank oder ist
+  `ENVIRONMENT=production` gesetzt, bricht der Lauf vor dem ersten Test ab.
+- **Reproduzierbar:** Vor jedem Test wird die Datenbank geleert und
+  `e2e/data/centers.csv` über das echte `db/import_centers.sql` importiert.
+- **Login:** Die Test-App läuft aktuell mit `AUTH_ENABLED=false`
+  (`e2e/run_app.py`); Tests mit Keycloak-Login (Marker `auth`) folgen in Phase 2.
+- **Fehleranalyse:** Bei fehlgeschlagenen Tests liegen Screenshot, Video und Trace
+  unter `test-results/<test>/` (`python -m playwright show-trace …/trace.zip`), der
+  HTML-Report unter `playwright-report/index.html`, das App-Log unter
+  `build/e2e-app.log`. In CI werden sie als Artifact hochgeladen.
+- **App-Start:** `pytest e2e` startet die Test-App lokal und in CI auf demselben Weg.
+  Optional zum Debuggen: App mit `python e2e/run_app.py` selbst starten und die Tests
+  mit `E2E_BASE_URL=http://127.0.0.1:8800 pytest e2e` dagegen laufen lassen.
+- `localhost` bewusst vermeiden und `127.0.0.1` verwenden: unter Windows/Docker Desktop
+  hängt der IPv6-Versuch (`::1`) sonst ohne Timeout.
+
 API-Dokumentation (Swagger UI) liegt automatisch unter `/api/docs` (ebenfalls
 login-pflichtig, sobald `AUTH_ENABLED=true`).
 
@@ -319,8 +382,11 @@ Realm-Import existiert:
      Personen, die Konten verwalten sollen, benötigen dafür eine separat und
      gezielt freigegebene Keycloak-Berechtigung im Realm `hfh-pflege`. Den
      globalen `master`-Admin nicht für den täglichen Betrieb verwenden.
-   - Rollenänderungen werden nach erneutem Login wirksam; die App-Sitzung kann
-     bis zu acht Stunden bestehen. Für sofortige Wirkung abmelden und erneut anmelden.
+   - Rollenänderungen werden nach Abmelden und erneutem Anmelden wirksam.
+     Keycloaks Sitzung ist auf 30 Minuten Leerlauf bzw. höchstens acht Stunden
+     begrenzt; das App-Cookie hat eine Laufzeit von 30 Minuten und wird bei
+     Nutzung erneuert. Die App gleicht Rollen und Keycloak-Sitzungsstatus nicht
+     laufend ab (siehe [Einschränkungen](#6-bekannte-einschränkungen-aktueller-stand)).
    - Konten deaktivieren: Benutzerkonto in Keycloak öffnen und *Enabled*
      ausschalten. Passwort zurücksetzen: *Credentials* → Passwort zurücksetzen;
      E-Mail-Reset funktioniert nur mit eingerichteter Keycloak-Mail-Konfiguration.
@@ -364,6 +430,57 @@ Was die Realm-Datei und das Skript setzen:
 | PKCE (S256) | erzwungen | ja | nur mit `--enforce-pkce` |
 | Einmalcode (OTP) für neue Konten | Pflicht beim ersten Login | nein | ja |
 | Login-Schutz im Realm `master` | wie oben | nein | ja |
+
+### Leichtgewichtiges Monitoring
+
+Das Profil `monitoring` startet Uptime Kuma und Netdata:
+
+```bash
+cd /opt/pl2-hfh
+./scripts/setup_monitoring.sh
+docker compose --profile sso --profile monitoring up -d
+```
+
+Die Dashboards werden nur über HTTPS und Basic Auth angeboten:
+
+- Uptime Kuma: `https://kuma.pflege-finder.example.org/` – **eigene Subdomain**, weil Kuma keinen Subpath-Betrieb unterstützt (Redirects/Assets zeigen auf `/`, nicht auf `/kuma/`). Voraussetzungen: DNS-Record `kuma.<domain>` auf die Server-IP und certbot-Zertifikat um die Subdomain erweitern (siehe `nginx/README.md`, Abschnitt 7). Alte Aufrufe von `https://pflege-finder.example.org/kuma/...` leitet nginx auf die Subdomain um.
+- Netdata: `https://netdata.pflege-finder.example.org/` (eigene Subdomain wie Kuma; Voraussetzungen: DNS-Record `netdata.<domain>` auf die Server-IP und certbot-SAN erweitern, siehe `nginx/README.md`)
+
+Uptime Kuma prüft den bestehenden HTTPS-Endpunkt
+`https://pflege-finder.example.org/healthz` sowie optional die Keycloak-Seite
+`https://pflege-finder.example.org/idp/realms/hfh-pflege/.well-known/openid-configuration`.
+Ein Ausfall erzeugt einen Alarm nur, wenn in der Kuma-Oberfläche ein
+Benachrichtigungskanal aktiviert wird.
+
+Für spätere E-Mail-Alarme dient Uptime Kuma als Konfigurationsstelle: Unter
+_Settings → Notifications_ einen SMTP-Typ hinzufügen, SMTP-Host/Port und
+Anmeldedaten eintragen und den Kanal allen Produktivmonitors zuweisen. Diese
+SMTP-Zugangsdaten gehören in Uptime Kuma beziehungsweise in die Passwort-/Secrets
+-Verwaltung des Betreibers, nicht in Git oder `.env`. Nach Einrichtung sollten
+Ausfall- und Wiederherstellungs-Mails getestet werden.
+
+Netdata läuft lokal ohne Netdata-Cloud-Verbindung. Es liefert CPU, RAM, Disk,
+Netzwerk und Docker-Container-Metriken. PostgreSQL-Metriken werden durch die
+automatische Agent-Erkennung ergänzt; zuerst `docker compose logs netdata`
+prüfen, falls ein Modul nicht erscheint.
+
+**Alarminterpretation und Maßnahmen:**
+
+- `/healthz` nicht erreichbar: zuerst `docker compose ps` und
+  `docker compose logs --tail=100 app nginx app-db` prüfen.
+- Keycloak nicht erreichbar: `docker compose ps keycloak keycloak-db` und
+  `docker compose logs --tail=100 keycloak keycloak-db` prüfen.
+- CPU/RAM/Disk alarmiert: `docker stats`, `df -h` und die Netdata-Dashboards prüfen.
+- Für einen HTTP-502- oder Timeout-Alarm nginx, App und Abhängigkeiten gemeinsam prüfen.
+- Bei Zertifikatsalarm auf Ablaufzeit und den Certbot-Timer prüfen.
+
+### Datenbank-Backups
+
+Regelmäßige Dumps für `pflegedb` und `keycloak` erstellt
+`scripts/backup_db.sh` als PostgreSQL-Custom-Format mit `pg_dump -Fc`. Das
+Skript rotiert Dateien nach 14 Tagen und prüft jeden Dump mit `pg_restore --list`.
+Cron-Einrichtung, Restore- und Testvorgänge stehen in
+[`keycloak/README.md`](keycloak/README.md), Abschnitt 11.
 
 Immer manuell (stehen bewusst nicht im Repository): Secrets in der `.env`,
 Client-Secret aus der Konsole übernehmen (Schritt 5), `frontendUrl` des

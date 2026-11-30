@@ -15,7 +15,9 @@ from app.auth import LoginRequiredMiddleware, has_permission
 from app.auth import router as auth_router
 from app.config import get_settings
 from app.database import engine
-from app.routers import centers
+from app.mail_models import ensure_mail_history_table
+from app.maintenance import ensure_manual_maintenance_columns
+from app.routers import centers, mail
 from app.security import SecurityHeadersMiddleware
 
 settings = get_settings()
@@ -66,6 +68,13 @@ async def lifespan(app: FastAPI):
             "PostgreSQL-Schema unvollstaendig; fehlende Tabellen: "
             + ", ".join(sorted(missing_tables))
         )
+    # AP5: Die einzige Tabelle, die die App selbst anlegt - und nur, falls sie
+    # fehlt. db/init/ wirkt bei bestehenden Volumes nicht mehr. Details:
+    # app/mail_models.py und docs/AP5_EMAIL_HISTORY.md.
+    ensure_mail_history_table(engine)
+    # Issue #85: Sperrvermerk-Spalten (manuell_gepflegt/-von/-am) in centers
+    # anlegen, falls sie fehlen (db/init/003 deckt nur frische Volumes ab).
+    ensure_manual_maintenance_columns(engine)
     logger.info("PostgreSQL-Verbindung und Schema sind bereit.")
     yield
     engine.dispose()
@@ -103,11 +112,12 @@ app.add_middleware(
     secret_key=settings.secret_key,
     same_site="lax",
     https_only=settings.is_production,
-    max_age=60 * 60 * 8,  # 8 Stunden
+    max_age=60 * 30,  # 30 Minuten
 )
 
 app.include_router(auth_router)
 app.include_router(centers.router)
+app.include_router(mail.router)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
@@ -142,6 +152,14 @@ def index(request: Request):
     # Nur fuer die Anzeige (Menuepunkt "Datenpflege" ein-/ausblenden); die
     # eigentliche Pruefung passiert serverseitig in require_permission().
     can_edit = has_permission(user, "write_centers") if settings.auth_enabled else True
+    # Eigene Berechtigung für Benutzerverwaltung
+    # Benutzerverwaltung bis zur Einrichtung des
+    # Keycloak-Service-Accounts deaktiviert.
+    can_manage_users = False
+    # CSRF-Token pro Sitzung, nur fuer Admin-Formulare
+    import secrets
+    if can_manage_users and 'admin_csrf' not in request.session:
+        request.session['admin_csrf'] = secrets.token_urlsafe(32)
     roles = (user or {}).get("roles") or []
     role_label = next((ROLE_LABELS[r] for r in ("admin", "editor", "reader") if r in roles), "")
     return templates.TemplateResponse(
@@ -151,6 +169,15 @@ def index(request: Request):
             "app_name": settings.app_name,
             "user": user,
             "can_edit": can_edit,
+            #Berechtigung ans Template übergeben
+            "can_manage_users": can_manage_users,
+            #CSRF-Token im Template
+            "admin_csrf": request.session.get("admin_csrf", "") if can_manage_users else "",
+            "account_url": (
+                (settings.oidc_issuer or "").rstrip("/") + "/account/"
+                if settings.oidc_issuer 
+                else None
+            ),
             "role_label": role_label if settings.auth_enabled else "Entwicklung",
         },
     )

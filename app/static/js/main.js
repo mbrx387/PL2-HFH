@@ -2,7 +2,7 @@
  * Pflegezentren-Finder – Oberfläche (ohne Build-Schritt, ohne Framework).
  *
  * Ansichten: Übersicht, Einrichtungen, Datenpflege (nur editor/admin),
- * E-Mail-Zentrale, Versandhistorie. Die Rechte prüft der Server
+ * E-Mail-Zentrale, Versandhistorie, Benutzerverwaltung. Die Rechte prüft der Server
  * (require_permission); data-can-edit blendet nur Bedienelemente aus.
  *
  * Kein innerHTML mit Daten aus der API: alle Texte über textContent,
@@ -38,9 +38,16 @@ const VIEWS = {
   datenpflege: { title: "Datenpflege", desc: "Einrichtungen anlegen, bearbeiten oder deaktivieren." },
   email: { title: "E-Mail-Zentrale", desc: "Nachrichten an ausgewählte Einrichtungen vorbereiten." },
   historie: { title: "Versandhistorie", desc: "Dokumentierte Versandvorgänge nachvollziehen." },
+  benutzer: { title: "Benutzerverwaltung", desc: "Benutzerkonten verwalten." },
 };
 
-const canEdit = document.body.dataset.canEdit === "true";
+/*getrennte Frontend-Berechtigung für Benutzerverwaltung*/
+const canEdit =
+  document.body.dataset.canEdit === "true";
+const canManageUsers =
+  document.body.dataset.canManageUsers === "true";
+// Token fuer schreibende Admin-API-Aufrufe
+const adminCsrf = document.body.dataset.adminCsrf || "";
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -124,7 +131,9 @@ function setMessage(node, text, kind) {
 /* ------------------------------------------------------------------ */
 
 function showView(name) {
-  if (!VIEWS[name] || (name === "datenpflege" && !canEdit)) name = "einrichtungen";
+  if (!VIEWS[name] || (name === "datenpflege" && !canEdit) || (name === "benutzer" && !canManageUsers)) {
+    name = "einrichtungen";
+  }
 
   document.querySelectorAll(".page-view").forEach((view) => {
     view.hidden = view.id !== `view-${name}`;
@@ -144,6 +153,11 @@ function showView(name) {
     history.replaceState(null, "", `#${name}`);
   }
   if (name === "email") renderEmailRecipients();
+// Beim Öffnen der Historie oder des Dashboards die dokumentierten E-Mail-Übergaben aus PR#47 laden.
+  if (name === "historie" || name === "dashboard") loadMailHistory();
+
+// Benutzerdaten nur bei Admin-Berechtigung laden
+ if (name === "benutzer" && canManageUsers) loadUsers();
   window.scrollTo(0, 0);
 }
 
@@ -325,77 +339,374 @@ function renderEmailRecipients() {
   $("email-recipient-count").textContent = String(state.selected.size);
 }
 
-function buildMailto(batch, subject, body) {
-  const params = [`bcc=${encodeURIComponent(batch.join(","))}`];
-  if (subject) params.push(`subject=${encodeURIComponent(subject)}`);
-  if (body) params.push(`body=${encodeURIComponent(body)}`);
-  return `mailto:?${params.join("&")}`;
-}
-
-function prepareEmail(event) {
+// GEÄNDERT AP6:
+// Die vorhandene E-Mail-Vorbereitung wird mit PR#47 verbunden. Ausgewählte Einrichtungs-IDs oder gesetzte Filter werden an das Backend gesendet. AP5 erstellt die BCC-Gruppen.
+async function prepareEmail(event) {
   event.preventDefault();
+
   const message = $("email-form-message");
-  const batchesBox = $("email-batches");
-  batchesBox.replaceChildren();
-  batchesBox.hidden = true;
+  const box = $("email-batches");
 
-  const emails = selectedEmails();
+  box.replaceChildren();
+  box.hidden = true;
+
   const subject = $("email-subject").value.trim();
-  const body = $("email-body").value.trim();
-
-  if (!emails.length) {
-    setMessage(message, "Bitte zuerst Einrichtungen mit E-Mail-Adresse auswählen.", "error");
-    return;
-  }
   if (!subject) {
     setMessage(message, "Bitte einen Betreff eingeben.", "error");
-    $("email-subject").focus();
     return;
   }
 
-  const batches = [];
-  for (let i = 0; i < emails.length; i += MAIL_BATCH_SIZE) {
-    batches.push(emails.slice(i, i + MAIL_BATCH_SIZE));
-  }
-  const links = batches.map((batch) => buildMailto(batch, subject, body));
-  const tooLong = links.some((href) => href.length > MAILTO_WARN_LENGTH);
+  // IDs der manuell ausgewählten Einrichtungen sammeln.
+  const ids = [...state.selected.keys()];
 
-  if (links.length === 1 && !tooLong) {
-    setMessage(message, `Dein Mailprogramm wird mit ${emails.length} Empfängern im BCC geöffnet.`, "success");
-    window.location.href = links[0];
+  // Alternativ die aktuellen Suchfilter verwenden.
+  const filters = {
+    search: state.search || null,
+    bundesland: state.bundesland || null,
+    angebot: state.angebot || null,
+  };
+
+  if (!ids.length && !Object.values(filters).some(Boolean)) {
+    setMessage(message, "Bitte Einrichtungen auswählen oder Filter setzen.", "error");
     return;
   }
 
-  batchesBox.appendChild(
-    el("p", null, `${emails.length} Empfänger, aufgeteilt in ${links.length} Nachrichten. Öffne die Teile nacheinander:`)
-  );
-  links.forEach((href, index) => {
-    const link = el(
-      "a",
-      "secondary-button",
-      `Teil ${index + 1} von ${links.length} öffnen (${batches[index].length} Empfänger)`
-    );
-    link.href = href;
-    batchesBox.appendChild(link);
-  });
-  batchesBox.hidden = false;
-  if (tooLong) {
+  try {
+    // Anfrage für den AP5-Endpunkt vorbereiten.
+    const request = {
+      subject,
+      body: $("email-body").value.trim(),
+    };
+
+    // Manuelle Auswahl hat Vorrang vor Filtern.
+    if (ids.length) {
+      request.center_ids = ids;
+    } else {
+      request.filters = filters;
+    }
+
+    // AP5 übernimmt die Empfängerauswahl und BCC-Aufteilung.
+    const result = await api("/api/mail/prepare", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+
     setMessage(
       message,
-      "Hinweis: Die Nachricht ist sehr lang. Manche Mailprogramme kürzen lange Links – den Text ggf. im Mailprogramm einfügen.",
+      `${result.recipient_count} Empfänger in ${result.batch_count} BCC-Gruppen vorbereitet.`,
+      "success"
+    );
+
+    // Für jede vorbereitete BCC-Gruppe einen Button erstellen.
+    for (const batch of result.batches) {
+      const button = el(
+        "button",
+        "secondary-button",
+        `Teil ${batch.number} öffnen (${batch.recipient_count} Empfänger)`
+      );
+
+      button.type = "button";
+
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+
+        try {
+          // Übergabe an das Mailprogramm dokumentieren.
+          const handoff = await api("/api/mail/handoff", {
+            method: "POST",
+            body: JSON.stringify({
+              handoff_token: batch.handoff_token,
+            }),
+          });
+
+          // Nur mailto-Links zulassen.
+          if (!handoff.mailto_url?.startsWith("mailto:")) {
+            throw new Error("Ungültiger Mail-Link.");
+          }
+
+          // Lokales Mailprogramm öffnen.
+          window.location.href = handoff.mailto_url;
+
+          // WICHTIG: Die Historie dokumentiert nur die Übergabe, nicht den tatsächlichen Versand.
+          setMessage(
+            message,
+            "Übergabe protokolliert. Nach dem Senden bitte in der Versandhistorie als versendet markieren.",
+            "success"
+          );
+
+        } catch (error) {
+          setMessage(message, error.message, "error");
+
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      box.appendChild(button);
+    }
+
+    box.hidden = result.batches.length === 0;
+
+  } catch (error) {
+    setMessage(
+      message,
+      `Vorbereitung fehlgeschlagen: ${error.message}`,
       "error"
     );
-  } else {
-    setMessage(message, "");
   }
 }
 
 function clearEmail() {
   $("email-subject").value = "";
   $("email-body").value = "";
+
   $("email-batches").replaceChildren();
   $("email-batches").hidden = true;
+
   setMessage($("email-form-message"), "");
+}
+
+// NEU AP5: Versandhistorie mit Filtern (Zeit, Region, Versand, Text), Details,
+// Versandbestätigung und "Weitere Einträge laden".
+const HISTORY_PAGE_SIZE = 50;
+const historyState = { loaded: 0, last: null, ticket: 0 };
+
+const DELIVERY_LABELS = {
+  sent: ["Versendet", "is-online"],
+  not_sent: ["Nicht versendet", "is-offline"],
+};
+
+function formatDateTime(value) {
+  return value ? new Date(value).toLocaleString("de-DE") : "";
+}
+
+function initHistoryFilters() {
+  const years = $("history-year");
+  const regions = $("history-region");
+  if (!years || !regions) return;
+  // Die Historie gibt es seit 2026; neuere Jahre kommen automatisch dazu.
+  for (let year = new Date().getFullYear(); year >= 2026; year--) {
+    const opt = el("option", null, String(year));
+    opt.value = String(year);
+    years.appendChild(opt);
+  }
+  const sorted = Object.entries(LAENDER).sort((a, b) => a[1].localeCompare(b[1], "de"));
+  for (const [code, name] of sorted) {
+    const opt = el("option", null, name);
+    opt.value = code;
+    regions.appendChild(opt);
+  }
+}
+
+// Baut die Abfrage für GET /api/mail-history aus den Filterfeldern.
+function historyQuery(extra = {}) {
+  const params = new URLSearchParams();
+  const year = $("history-year")?.value || "";
+  const period = $("history-period")?.value || "";
+  if (year) {
+    params.set("year", year);
+    if (period.startsWith("q")) params.set("quarter", period.slice(1));
+    if (period.startsWith("m")) params.set("month", period.slice(1));
+  }
+  const region = $("history-region")?.value || "";
+  if (region) params.set("bundesland", region);
+  const delivery = $("history-delivery-filter")?.value || "";
+  if (delivery) params.set("delivery", delivery);
+  const search = ($("history-search")?.value || "").trim();
+  if (search) params.set("search", search);
+  const filtered = [...params.keys()].length > 0;
+  for (const [key, value] of Object.entries(extra)) params.set(key, String(value));
+  return { params, filtered };
+}
+
+function deliveryCell(item) {
+  const cell = el("td");
+  const [label, cls] = DELIVERY_LABELS[item.delivery_status] || ["Übergeben – Versand offen", ""];
+  const pill = el("span", `status-pill ${cls}`.trim(), label);
+  pill.title = item.delivery_confirmed_by
+    ? `markiert von ${item.delivery_confirmed_by}`
+    : "An das Mailprogramm übergeben";
+  cell.appendChild(pill);
+  if (item.batch_count > 1) {
+    cell.appendChild(el("span", "history-batch", `Teil ${item.batch_number}/${item.batch_count}`));
+  }
+  return cell;
+}
+
+function deliveryText(item) {
+  if (!item.delivery_status) return "Noch nicht bestätigt";
+  const who = item.delivery_confirmed_by ? ` von ${item.delivery_confirmed_by}` : "";
+  return `${DELIVERY_LABELS[item.delivery_status][0]} – markiert am ${formatDateTime(item.delivery_confirmed_at)}${who}`;
+}
+
+// Detailzeile: dokumentiert Nachricht, Empfänger, Region, Person und Versand.
+function historyDetailRow(item) {
+  const row = el("tr", "history-detail");
+  row.id = `history-detail-${item.id}`;
+  row.hidden = true;
+  const cell = el("td");
+  cell.colSpan = 5;
+  const list = el("dl", "history-detail-list");
+  const add = (label, value, className) => {
+    list.appendChild(el("dt", null, label));
+    list.appendChild(el("dd", className, value));
+  };
+  add("Nachricht", item.body || "(kein Text)", "history-message-text");
+  add(`Empfänger im BCC (${item.recipient_count})`, item.recipients.join(", "), "history-recipients");
+  add("Bundesländer", item.bundeslaender.map(landName).join(", ") || "–");
+  add("Teil", `${item.batch_number} von ${item.batch_count}`);
+  add("Übergeben von", item.created_by || "– (ohne Anmeldung)");
+  add("Versand", deliveryText(item));
+  cell.appendChild(list);
+  row.appendChild(cell);
+  return row;
+}
+
+function deliveryActions(item, rows) {
+  const cell = el("td", "history-actions");
+  const choices = item.delivery_status
+    ? [[null, "Zurücksetzen"]]
+    : [["sent", "Versendet"], ["not_sent", "Nicht versendet"]];
+  for (const [value, label] of choices) {
+    const button = el("button", "secondary-button", label);
+    button.type = "button";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const updated = await api(`/api/mail-history/${item.id}/delivery`, {
+          method: "PUT",
+          body: JSON.stringify({ delivery_status: value }),
+        });
+        if ($("history-delivery-filter")?.value) {
+          // Mit Versand-Filter passt der Eintrag evtl. nicht mehr: Liste neu laden.
+          await loadMailHistory();
+          return;
+        }
+        // Sonst nur diesen Eintrag austauschen (geöffnete Details bleiben offen).
+        const wasOpen = !rows.detail.hidden;
+        const fresh = historyRows(updated);
+        rows.row.replaceWith(fresh.row);
+        rows.detail.replaceWith(fresh.detail);
+        if (wasOpen) fresh.toggle.click();
+        await updateHistorySummary();
+      } catch (error) {
+        setMessage($("mail-history-message"), error.message, "error");
+        button.disabled = false;
+      }
+    });
+    cell.appendChild(button);
+  }
+  return cell;
+}
+
+function historyRows(item) {
+  const row = el("tr");
+  row.appendChild(el("td", null, formatDateTime(item.created_at)));
+
+  const subject = el("td");
+  subject.appendChild(el("span", "history-subject", item.subject));
+  if (item.bundeslaender.length) {
+    subject.appendChild(el("span", "history-meta", item.bundeslaender.map(landName).join(", ")));
+  }
+  const toggle = el("button", "history-toggle", "Details anzeigen");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", "false");
+  subject.appendChild(toggle);
+  row.appendChild(subject);
+
+  row.appendChild(el("td", null, String(item.recipient_count)));
+  row.appendChild(deliveryCell(item));
+
+  const detail = historyDetailRow(item);
+  toggle.setAttribute("aria-controls", detail.id);
+  toggle.addEventListener("click", () => {
+    const open = detail.hidden;
+    detail.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = open ? "Details ausblenden" : "Details anzeigen";
+  });
+
+  const rows = { row, detail, toggle };
+  row.appendChild(deliveryActions(item, rows));
+  return rows;
+}
+
+// Zusammenfassung über der Tabelle und Zahl im Dashboard (immer ohne Filter).
+async function updateHistorySummary() {
+  const last = historyState.last;
+  const all = await api("/api/mail-history?limit=1");
+  const open = await api("/api/mail-history?limit=1&delivery=open");
+  $("dashboard-history-count").textContent = String(all.total);
+  if (!last) return;
+  const scope = last.filtered ? "im Filter" : "insgesamt";
+  const entries = `${last.total} ${last.total === 1 ? "Übergabe" : "Übergaben"}`;
+  const people = `${last.recipientTotal} ${last.recipientTotal === 1 ? "Empfänger" : "Empfängern"}`;
+  setMessage(
+    $("mail-history-message"),
+    `${entries} ${scope} mit zusammen ${people}, ${historyState.loaded} angezeigt. ` +
+      `Noch nicht als versendet bestätigt: ${open.total}.`
+  );
+}
+
+// Die Versandhistorie (Backend aus PR#47) in der Tabelle und im Dashboard anzeigen.
+async function loadMailHistory(append = false) {
+  const tbody = $("mail-history-body");
+  const message = $("mail-history-message");
+  const more = $("history-more");
+
+  if (!tbody || !message) return;
+
+  // Nur die zuletzt gestartete Abfrage darf die Tabelle füllen (schnelle Filterwechsel).
+  const ticket = ++historyState.ticket;
+  setMessage(message, "Historie wird geladen ...");
+  if (more) more.disabled = true;
+
+  try {
+    const offset = append ? historyState.loaded : 0;
+    const { params, filtered } = historyQuery({ limit: HISTORY_PAGE_SIZE, offset });
+    const data = await api(`/api/mail-history?${params}`);
+    if (ticket !== historyState.ticket) return;
+    if (!append) {
+      tbody.replaceChildren();
+      historyState.loaded = 0;
+    }
+
+    for (const item of data.items) {
+      const rows = historyRows(item);
+      tbody.append(rows.row, rows.detail);
+    }
+    historyState.loaded += data.items.length;
+    historyState.last = { total: data.total, recipientTotal: data.recipient_total, filtered };
+
+    // Hinweis bei leerer Historie anzeigen.
+    if (!historyState.loaded) {
+      const row = el("tr");
+      const cell = el(
+        "td",
+        "empty-cell",
+        filtered ? "Keine Einträge für diesen Filter." : "Noch keine Übergaben dokumentiert."
+      );
+      cell.colSpan = 5;
+      row.appendChild(cell);
+      tbody.appendChild(row);
+    }
+
+    if (more) {
+      more.hidden = historyState.loaded >= data.total;
+      more.disabled = false;
+    }
+    await updateHistorySummary();
+  } catch (error) {
+    if (ticket !== historyState.ticket) return;
+    $("dashboard-history-count").textContent = "–";
+    if (more) more.disabled = false;
+
+    setMessage(
+      message,
+      `Historie konnte nicht geladen werden: ${error.message}`,
+      "error"
+    );
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -424,7 +735,6 @@ function openCenterForm(center) {
   const isEdit = Boolean(center);
   $("center-form-title").textContent = isEdit ? "Einrichtung bearbeiten" : "Einrichtung anlegen";
   $("center-edit-id").value = isEdit ? String(center.id) : "";
-  $("center-id-field").hidden = isEdit;
   $("deactivate-center").hidden = !isEdit;
   $("etl-notice").hidden = !(isEdit && center.id < MANUAL_ID_START);
 
@@ -442,7 +752,7 @@ function openCenterForm(center) {
     });
   }
   showView("datenpflege");
-  (isEdit ? $("center-name") : $("center-id")).focus();
+  $("center-name").focus();
 }
 
 function extraServices(center) {
@@ -476,13 +786,8 @@ function collectPayload() {
   };
 }
 
-function validatePayload(payload, isEdit) {
-  if (!isEdit) {
-    const id = Number($("center-id").value);
-    if (!Number.isInteger(id) || id < MANUAL_ID_START) {
-      return `Bitte eine ganzzahlige ID ab ${MANUAL_ID_START.toLocaleString("de-DE")} angeben.`;
-    }
-  }
+function validatePayload(payload) {
+  // Die ID vergibt der Server (ab MANUAL_ID_START) — es gibt kein ID-Feld mehr.
   if (!payload.name) return "Bitte den Namen der Einrichtung angeben.";
   if (!/^\d{5}$/.test(payload.plz)) return "Die Postleitzahl muss aus genau 5 Ziffern bestehen.";
   if (!payload.ort) return "Bitte die Stadt oder Gemeinde angeben.";
@@ -498,7 +803,7 @@ async function saveCenter(event) {
   const message = $("center-form-message");
   const isEdit = Boolean(state.editing);
   const payload = collectPayload();
-  const problem = validatePayload(payload, isEdit);
+  const problem = validatePayload(payload);
   if (problem) {
     setMessage(message, problem, "error");
     return;
@@ -509,11 +814,11 @@ async function saveCenter(event) {
   try {
     if (isEdit) {
       await api(`/api/centers/${state.editing.id}`, { method: "PUT", body: JSON.stringify(payload) });
+      setMessage(message, "Änderungen gespeichert.", "success");
     } else {
-      payload.id = Number($("center-id").value);
-      await api("/api/centers", { method: "POST", body: JSON.stringify(payload) });
+      const created = await api("/api/centers", { method: "POST", body: JSON.stringify(payload) });
+      setMessage(message, `Einrichtung angelegt (ID ${created.id.toLocaleString("de-DE")}).`, "success");
     }
-    setMessage(message, isEdit ? "Änderungen gespeichert." : "Einrichtung angelegt.", "success");
     await loadCenters();
     loadDashboardCount();
   } catch (error) {
@@ -558,10 +863,176 @@ async function loadDashboardCount() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Benutzerverwaltung – nur Frontend, kein Keycloak-Code              */
+/* ------------------------------------------------------------------ */
+function filterUsers() {
+  const searchInput = $("users-search");
+  const table = $("users-table-body");
+  if (!searchInput || !table) return;
+
+  const query = searchInput.value.trim().toLocaleLowerCase("de-DE");
+  for (const row of table.querySelectorAll("tr")) {
+    const username = (row.cells[0]?.textContent || "").toLocaleLowerCase("de-DE");
+    const email = (row.cells[1]?.textContent || "").toLocaleLowerCase("de-DE");
+    row.hidden = !username.includes(query) && !email.includes(query);
+  }
+}
+// Benutzer aus der vorhandenen FastAPI-Schnittstelle laden.
+async function loadUsers() {
+  const table = $("users-table-body");
+  const message = $("users-list-message");
+  if (!table || !message) return;
+
+  table.replaceChildren();
+  setMessage(message, "Benutzer werden geladen …");
+
+  try {
+    const users = await api("/api/admin/users");
+    if (!Array.isArray(users)) throw new Error("Ungültige Antwort der Benutzer-API.");
+
+    for (const user of users) {
+      const row = el("tr");
+      row.appendChild(el("td", null, user.username || "–"));
+      row.appendChild(el("td", null, user.email || "–"));
+      row.appendChild(el("td", null, user.enabled ? "Aktiv" : "Deaktiviert"));
+
+      const actions = el("td");
+      const button = el("button", "secondary-button", user.enabled ? "Deaktivieren" : "Aktivieren");
+      button.type = "button";
+      button.disabled = Boolean(user.is_self);
+      if (user.is_self) button.title = "Eigenes Konto kann nicht deaktiviert werden";
+
+      button.addEventListener("click", async () => {
+        if (!confirm(`Benutzer „${user.username}“ ${user.enabled ? "deaktivieren" : "aktivieren"}?`)) return;
+        button.disabled = true;
+        try {
+          await api(`/api/admin/users/${encodeURIComponent(user.id)}/enabled`, {
+            method: "PUT",
+            // CSRF-Schutz
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
+            body: JSON.stringify({ enabled: !user.enabled }),
+          });
+          await loadUsers();
+        } catch (error) {
+          setMessage(message, error.message, "error");
+          button.disabled = false;
+        }
+      });
+
+    //  Gruppenwechsel in der Benutzerliste
+    const groupSelect = el("select");
+   const noGroup = el("option", null, "Keine Gruppe");
+    noGroup.value = "";
+    groupSelect.appendChild(noGroup);
+    for (const group of ["Lesend", "Redaktion", "Admins"]) {
+      const option = el("option", null, group);
+        option.value = group;
+           groupSelect.appendChild(option);
+         }
+        groupSelect.value = user.group || "";
+        groupSelect.disabled = Boolean(user.is_self) || user.group === "Admins";
+  
+       const saveGroupButton = el("button", "secondary-button", "Gruppe speichern");
+      saveGroupButton.type = "button";
+       saveGroupButton.disabled = groupSelect.disabled;
+       saveGroupButton.addEventListener("click", async () => {
+       const selectedGroup = groupSelect.value || null;
+       if (selectedGroup === user.group) return;
+        if (!confirm(`Gruppe für „${user.username}“ ändern?`)) return;
+        saveGroupButton.disabled = true;
+         try {
+           await api(`/api/admin/users/${encodeURIComponent(user.id)}/group`, {
+            method: "PUT",
+             headers: { "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
+              body: JSON.stringify({ group: selectedGroup }),
+           });
+             await loadUsers();
+           } catch (error) {
+             setMessage(message, `Gruppe konnte nicht geändert werden: ${error.message}`, "error");
+            saveGroupButton.disabled = false;
+           }
+        });
+         actions.appendChild(groupSelect);
+       actions.appendChild(saveGroupButton);
+        for (const [endpoint, label] of [["logout", "Sitzungen beenden"], ["reset-otp", "OTP zurücksetzen"]]) {
+        const action = el("button", "secondary-button", label);
+        action.type = "button";
+        action.addEventListener("click", async () => {
+          if (!confirm(`${label}: ${user.username}?`)) return;
+          action.disabled = true;
+          try {
+            await api(`/api/admin/users/${encodeURIComponent(user.id)}/${endpoint}`, {
+              method: "POST", headers: {"X-CSRF-Token": adminCsrf},
+            });
+            setMessage(message, "Aktion in Keycloak ausgeführt.", "success");
+          } catch (error) { setMessage(message, error.message, "error"); }
+          finally { action.disabled = false; }
+        });
+        actions.appendChild(action);
+      }
+    
+      actions.appendChild(button);
+      row.appendChild(actions);
+      table.appendChild(row);
+    }
+     // Aktuellen Suchfilter nach dem Neuladen erneut anwenden.
+    filterUsers();
+    
+    setMessage(message, users.length ? `${users.length} Benutzer angezeigt.` : "Noch keine Benutzer vorhanden.");
+  } catch (error) {
+    setMessage(message, `Benutzer konnten nicht geladen werden: ${error.message}`, "error");
+  }
+}
+
+// Formular sendet Daten an FastAPI; Keycloak wird nicht im Browser angesprochen.
+async function createUser(event) {
+  event.preventDefault();
+  const form = $("user-create-form");
+  const message = $("user-message");
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+
+  try {
+    await api("/api/admin/users", {
+      method: "POST",
+      // CSRF-Schutz
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
+      body: JSON.stringify({
+        username: $("user-username").value.trim(),
+        email: $("user-email").value.trim(),
+        password: $("user-password").value,
+        group: $("user-group").value,
+      }),
+    });
+    form.reset();
+    setMessage(message, "Benutzer erfolgreich angelegt.", "success");
+    await loadUsers();
+  } catch (error) {
+    setMessage(message, `Benutzer konnte nicht angelegt werden: ${error.message}`, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Start                                                               */
 /* ------------------------------------------------------------------ */
 
 function bindEvents() {
+ // Admin-Funktionen nur binden, wenn der Bereich vorhanden ist.
+  if (canManageUsers) {
+    const userForm = $("user-create-form");
+    const usersRefresh = $("users-refresh");
+    if (userForm) userForm.addEventListener("submit", createUser);
+    if (usersRefresh) usersRefresh.addEventListener("click", loadUsers);
+  
+// Live-Suche in der Benutzerverwaltung aktivieren.
+ const usersSearch = $("users-search");
+    if (usersSearch) {
+      usersSearch.addEventListener("input", filterUsers);
+    }
+  }
+  
   document.querySelectorAll(".nav-link").forEach((link) => {
     link.addEventListener("click", (event) => {
       event.preventDefault();
@@ -618,7 +1089,33 @@ function bindEvents() {
   $("select-visible").addEventListener("click", selectVisible);
   $("clear-selection").addEventListener("click", clearSelection);
 
+  // Das E-Mail-Formular nutzt die AP5-Backend-Anbindung.
   $("email-form").addEventListener("submit", prepareEmail);
+  // NEU AP5: Filter der Versandhistorie (Zeit, Region, Versand, Text) und "Weitere laden".
+  const historyForm = $("history-filter-form");
+  if (historyForm) {
+    initHistoryFilters();
+    historyForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      loadMailHistory();
+    });
+    $("history-year").addEventListener("change", () => {
+      const period = $("history-period");
+      period.disabled = !$("history-year").value;
+      if (period.disabled) period.value = "";
+      loadMailHistory();
+    });
+    for (const id of ["history-period", "history-region", "history-delivery-filter"]) {
+      $(id).addEventListener("change", () => loadMailHistory());
+    }
+    $("history-reset").addEventListener("click", () => {
+      historyForm.reset();
+      $("history-period").disabled = true;
+      loadMailHistory();
+    });
+    $("history-more").addEventListener("click", () => loadMailHistory(true));
+  }
+  // Zurücksetzen-Funktion inklusive BCC-Gruppen verwenden.
   $("clear-email").addEventListener("click", clearEmail);
 
   if (canEdit) {
@@ -626,7 +1123,8 @@ function bindEvents() {
     $("center-form").addEventListener("submit", saveCenter);
     $("deactivate-center").addEventListener("click", deactivateCenter);
     $("new-center").addEventListener("click", () => openCenterForm(null));
-    $("quick-new-center").addEventListener("click", () => openCenterForm(null));
+    const quickNew = $("quick-new-center");
+    if (quickNew) quickNew.addEventListener("click", () => openCenterForm(null));
   }
 }
 

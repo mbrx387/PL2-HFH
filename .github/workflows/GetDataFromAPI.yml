@@ -108,11 +108,12 @@ jobs:
           echo 'Existing app data is unchanged. Check the failed step, configuration and source availability before rerunning.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Bestehende App-Daten bleiben erhalten. Fehlerhaften Schritt, Konfiguration und Quelle vor erneutem Start pruefen.' >> "$GITHUB_STEP_SUMMARY"
 
-  # CSV in die Datenbank von INT und PROD laden. Gleiche Schritte, eigene
-  # Secrets: INT = SSH_HOST/SSH_USER/SSH_PRIVATE_KEY, PROD = *_PROD
-  # (Environment PROD). PROD ist aus, solange PUBLIC_HOST_PROD fehlt.
-  load:
-    name: load (${{ matrix.stage }})
+  # CSV auf INT und PROD ablegen (Issue #85: importiert wird per Server-Cron,
+  # scripts/import_latest_centers.sh). Gleiche Schritte, eigene Secrets:
+  # INT = SSH_HOST/SSH_USER/SSH_PRIVATE_KEY, PROD = *_PROD (Environment PROD).
+  # PROD ist aus, solange PUBLIC_HOST_PROD fehlt.
+  stage:
+    name: stage (${{ matrix.stage }})
     needs: import
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
@@ -138,6 +139,9 @@ jobs:
         with:
           name: pflegestellen-db-temp-${{ github.run_id }}-${{ github.run_attempt }}
           path: db/temp
+      # Issue #85: Der Workflow legt die CSV nur noch auf dem Server ab (scp).
+      # Pruefung gegen die DB (Sperrvermerk) und Import macht der Server-Cron
+      # (scripts/import_latest_centers.sh), nicht mehr dieser Workflow.
       - name: Prepare database server / Datenbankserver vorbereiten
         if: ${{ matrix.enabled }}
         uses: appleboy/ssh-action@v1
@@ -161,26 +165,15 @@ jobs:
           username: ${{ secrets[format('SSH_USER{0}', matrix.suffix)] }}
           key: ${{ secrets[format('SSH_PRIVATE_KEY{0}', matrix.suffix)] }}
           source: db/temp/pflegestellen.csv
-          target: /opt/pl2-hfh
+          target: /opt/pl2-hfh/db/temp/
+          # Ohne strip_components legt scp-action den Quellpfad mit an
+          # (.../db/temp/db/temp/pflegestellen.csv) - der Import-Cron liest
+          # aber db/temp/pflegestellen.csv.
+          strip_components: 2
           overwrite: true
-      - name: Import CSV into PostgreSQL / CSV in PostgreSQL importieren
-        if: ${{ matrix.enabled }}
-        uses: appleboy/ssh-action@v1
-        with:
-          host: ${{ secrets[format('SSH_HOST{0}', matrix.suffix)] }}
-          port: ${{ secrets[format('SSH_PORT{0}', matrix.suffix)] || 22 }}
-          username: ${{ secrets[format('SSH_USER{0}', matrix.suffix)] }}
-          key: ${{ secrets[format('SSH_PRIVATE_KEY{0}', matrix.suffix)] }}
-          script: |
-            set -eu
-            cd /opt/pl2-hfh
-            test -s db/temp/pflegestellen.csv
-            test -s db/import_centers.sql
-            docker compose cp db/temp/pflegestellen.csv app-db:/tmp/pflegestellen.csv
-            docker compose exec -T app-db psql -v ON_ERROR_STOP=1 -U pl2 -d pflegedb \
-              < db/import_centers.sql
       - name: Failure summary / Fehlerzusammenfassung
         if: failure()
         run: |
-          echo '## DB load failed (${{ matrix.stage }}) / DB-Import fehlgeschlagen' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Existing app data on this server is unchanged unless the SQL import started.' >> "$GITHUB_STEP_SUMMARY"
+          echo '## CSV staging failed (${{ matrix.stage }}) / CSV-Ablage fehlgeschlagen' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Existing app data is unchanged. The CSV is only staged on the database server; the actual import runs server-side via scripts/import_latest_centers.sh (see /var/log/pl2-hfh/import-centers.log).' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Bestehende App-Daten bleiben erhalten. Die CSV wird nur auf dem Datenbankserver abgelegt; der eigentliche Import laeuft serverseitig per scripts/import_latest_centers.sh (Log: /var/log/pl2-hfh/import-centers.log). Fehlerhaften Schritt, Konfiguration und Quelle vor erneutem Start pruefen.' >> "$GITHUB_STEP_SUMMARY"
