@@ -131,7 +131,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=sha
+            type=sha,format=long
 
       - name: Build & push image
         uses: docker/build-push-action@v7
@@ -185,3 +185,23 @@ jobs:
       fetch_ref: main
       require_on_main: true
     secrets: inherit
+
+  # PR- und main-Deploys teilen sich die INT-Warteschlange. GitHub behaelt
+  # darin nur EINEN wartenden Job - kommt nach einem Merge ein PR-Push dazu,
+  # wird der wartende main-Deploy abgebrochen und deploy-prod nur grau
+  # uebersprungen. Dieser Job macht daraus einen roten Lauf mit Anleitung.
+  prod-not-deployed:
+    needs: deploy-int
+    if: >-
+      always() && github.event_name == 'push' && vars.PUBLIC_HOST_PROD != '' &&
+      needs.deploy-int.result != 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: PROD wurde nicht deployt
+        env:
+          RESULT: ${{ needs.deploy-int.result }}
+          SHA: ${{ github.sha }}
+        run: |
+          echo "::error::deploy-int fuer main endete mit '$RESULT' - PROD laeuft noch mit dem alten Stand."
+          echo "Nachholen: Actions -> Build & Deploy -> Run workflow mit SHA $SHA (oder diesen Lauf neu starten)."
+          exit 1

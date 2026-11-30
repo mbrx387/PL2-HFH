@@ -158,7 +158,13 @@ jobs:
             # Exakten Build dieses Commits deployen (statt "latest"); der Tag
             # bleibt in .env stehen, damit spaetere manuelle `compose up`
             # dieselbe Version nutzen. Rollback = alten Tag eintragen.
-            IMAGE_TAG="sha-$(echo "$SHA" | cut -c1-7)"
+            # Voller SHA: ein kurzer Tag (7 Zeichen) koennte von einem PR-Build
+            # mit gleichem Praefix ueberschrieben werden - PROD zoege dann
+            # PR-Code. (Images vor dieser Umstellung tragen nur sha-<7>.)
+            IMAGE_TAG="sha-${SHA}"
+            # Fehlt am Ende der .env der Zeilenumbruch (von Hand angelegt),
+            # wuerde die naechste Zeile an die letzte angehaengt.
+            if [ -n "$(tail -c1 .env)" ]; then echo >> .env; fi
             sed -i '/^IMAGE_TAG=/d; /^PUBLIC_HOST=/d' .env
             echo "IMAGE_TAG=${IMAGE_TAG}" >> .env
             echo "PUBLIC_HOST=${PUBLIC_HOST}" >> .env
@@ -179,9 +185,12 @@ jobs:
             # legt Docker an ihrer Stelle einen Ordner an. Auf Servern ohne
             # Monitoring (PROD) reicht eine leere Datei; scripts/setup_monitoring.sh
             # ueberschreibt sie auf INT mit echten Zugangsdaten.
+            # Ein von Docker angelegter (leerer) Ordner wird ersetzt.
             if [ -d nginx/htpasswd.monitoring ]; then
-              echo "::error::nginx/htpasswd.monitoring ist ein Ordner - entfernen und scripts/setup_monitoring.sh ausfuehren."
-              exit 1
+              if ! rmdir nginx/htpasswd.monitoring 2>/dev/null; then
+                echo "::error::nginx/htpasswd.monitoring ist ein nicht leerer Ordner - pruefen und entfernen, der Deploy legt dann eine leere Datei an."
+                exit 1
+              fi
             fi
             if [ ! -e nginx/htpasswd.monitoring ]; then
               : > nginx/htpasswd.monitoring
@@ -199,6 +208,12 @@ jobs:
             # fehl, bricht der Deploy ab und die laufende Konfiguration bleibt.
             docker compose exec -T -e NGINX_ENTRYPOINT_QUIET_LOGS=1 nginx \
               /docker-entrypoint.d/20-envsubst-on-templates.sh
+            # Laufen Uptime Kuma/Netdata, ohne dass der Schalter an ist, waeren
+            # sie von aussen nicht mehr erreichbar (INT: Schalter vergessen?).
+            if [ "$(grep -E '^MONITORING_SUBDOMAINS=' .env | tail -n1 | cut -d= -f2-)" != "true" ] \
+               && [ -n "$(docker compose --profile monitoring ps -q uptime-kuma netdata 2>/dev/null)" ]; then
+              echo "::warning::Uptime Kuma/Netdata laufen, aber MONITORING_SUBDOMAINS ist nicht 'true' - kuma./netdata.-Subdomains sind aus (docs/BETRIEB.md, INT)."
+            fi
             # Danach wie beim Start: Monitoring-Subdomains nur mit
             # MONITORING_SUBDOMAINS=true behalten (INT), sonst entfernen (PROD).
             docker compose exec -T nginx /docker-entrypoint.d/40-monitoring-toggle.sh

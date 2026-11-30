@@ -197,6 +197,12 @@ Werte von INT übernehmen. Die Werte trägst nur du ein.
    git init -b main && git remote add origin https://github.com/mbrx387/PL2-HFH.git
    git fetch origin main && git checkout -f main
    ./scripts/generate_dev_cert.sh
+   # Vor dem ersten Deploy, damit nginx schon auf den PROD-Namen hoert
+   # (sonst beantwortet es die certbot-Pruefung nicht). Der Deploy
+   # schreibt die Zeile spaeter selbst neu. .env muss dazu schon existieren (3.2).
+   echo 'PUBLIC_HOST=v2202610444932546348.hotsrv.de' >> .env
+   # Leere Datei, sonst legt Docker an ihrer Stelle einen Ordner an.
+   touch nginx/htpasswd.monitoring && chmod 644 nginx/htpasswd.monitoring
    ```
 2. **certbot** wie in [`nginx/README.md`](../nginx/README.md), Abschnitt 7
    („Einrichtung auf einem neuen Server“), mit `--cert-name v2202610444932546348.hotsrv.de`.
@@ -254,10 +260,18 @@ laufen automatisch.
 anderer PR deployt, vor dem Merge den eigenen PR erneut deployen: *Re-run* des
 Jobs `deploy-int`. Läuft ein INT-Deploy gerade, wartet der nächste. Von mehreren
 wartenden bleibt nur der neueste, ältere werden abgebrochen und brauchen ein Re-run.
+Trifft das den Deploy eines Merges, wird PROD nicht aktualisiert – der Job
+`prod-not-deployed` färbt den Lauf dann rot und nennt den SHA zum Nachholen.
+
+**INT-Server einrichten oder neu aufsetzen:** in der INT-`.env`
+`MONITORING_SUBDOMAINS=true` setzen. Ohne diese Zeile sind `kuma.` und
+`netdata.projekthfh.tech` aus (der Deploy warnt, wenn Kuma/Netdata trotzdem laufen).
 
 **Rollback PROD**
 - Actions → „Build & Deploy“ → *Run workflow* → SHA eines älteren Commits von
-  `main`. Das Image `sha-…` existiert bereits.
+  `main`. Das Image `sha-<voller SHA>` existiert bereits. Commits von vor der
+  Umstellung auf volle SHAs (2026-11) haben nur `sha-<7 Zeichen>`: dafür den
+  Notfallweg unten nehmen.
 - Notfall ohne GitHub: auf dem Server in der `.env` `IMAGE_TAG=sha-<alt>`
   setzen und `docker compose --profile sso up -d` ausführen. Die Konfiguration
   aus dem Repo bleibt dabei auf dem neuen Stand.
