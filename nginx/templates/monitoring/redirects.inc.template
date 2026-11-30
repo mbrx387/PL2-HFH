@@ -1,0 +1,28 @@
+# /kuma und /netdata -> Monitoring-Subdomains - nur INT.
+# Gerendert nach /etc/nginx/monitoring/redirects.inc und im Anwendungs-Server
+# (sites/default.conf.template, Block 4) per Glob eingebunden. Ohne
+# MONITORING_SUBDOMAINS=true loescht der Schalter die Datei (PROD).
+
+# Uptime Kuma laeuft auf eigener Subdomain (kuma.${PUBLIC_HOST}), siehe
+# monitoring.conf.template. Grund: Kuma unterstuetzt keinen
+# Subpath-Betrieb - interne Redirects und Assets zeigen auf "/" statt auf
+# "/kuma/", sodass /kuma/ im Browser auf der App landet (404). Alte
+# /kuma/-Aufrufe leiten wir auf die Subdomain um.
+location = /kuma {
+    return 301 https://kuma.${PUBLIC_HOST}/;
+}
+
+location /kuma/ {
+    rewrite ^/kuma/(.*)$ https://kuma.${PUBLIC_HOST}/$1 permanent;
+}
+
+# Netdata laeuft wie Kuma auf eigener Subdomain (netdata.${PUBLIC_HOST}),
+# siehe monitoring.conf.template (gleiches Subpath-Problem wie
+# bei Kuma: interne Links/Assets zeigen auf "/", nicht auf "/netdata/").
+location = /netdata {
+    return 301 https://netdata.${PUBLIC_HOST}/;
+}
+
+location /netdata/ {
+    rewrite ^/netdata/(.*)$ https://netdata.${PUBLIC_HOST}/$1 permanent;
+}
