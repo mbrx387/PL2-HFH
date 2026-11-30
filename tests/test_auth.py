@@ -105,7 +105,12 @@ def test_keycloak_realm_maps_client_roles_to_oidc_claim():
     client = next(item for item in realm["clients"] if item["clientId"] == "pflege-finder")
     mapper = next(item for item in client["protocolMappers"] if item["name"] == "application-roles")
 
-    assert {role["name"] for role in client["roles"]} == {"reader", "editor", "admin"}
+    # Client-Rollen gehoeren im Import-Format unter roles.client.<clientId>.
+    # Ein Feld "roles" direkt im Client kennt Keycloak nicht - der Import
+    # bricht beim ersten Start mit leerer Datenbank ab ("Unrecognized field").
+    client_roles = realm["roles"]["client"]["pflege-finder"]
+    assert {role["name"] for role in client_roles} == {"reader", "editor", "admin"}
+    assert all("roles" not in item for item in realm["clients"])
     assert mapper["config"]["claim.name"] == "roles"
     assert mapper["config"]["id.token.claim"] == "true"
     assert mapper["config"]["userinfo.token.claim"] == "true"
