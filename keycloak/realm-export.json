@@ -53,6 +53,21 @@
       }
     }
   ],
+  "roles": {
+    "client": {
+      "pflege-finder": [
+        {
+          "name": "reader"
+        },
+        {
+          "name": "editor"
+        },
+        {
+          "name": "admin"
+        }
+      ]
+    }
+  },
   "clients": [
     {
       "clientId": "pflege-finder",
@@ -68,17 +83,6 @@
       ],
       "webOrigins": [
         "${APP_PUBLIC_URL}"
-      ],
-      "roles": [
-        {
-          "name": "reader"
-        },
-        {
-          "name": "editor"
-        },
-        {
-          "name": "admin"
-        }
       ],
       "protocolMappers": [
         {
@@ -102,7 +106,7 @@
         "pkce.code.challenge.method": "S256"
       },
       "fullScopeAllowed": false
-   },
+    },
     {
       "clientId": "pflege-finder-admin",
       "description": "Service Account",
