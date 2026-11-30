@@ -93,16 +93,63 @@ jobs:
         run: |
           python scripts/fetch_latest_getdatafromapi_artifact.py \
             --run-id "$GITHUB_RUN_ID"
+      - name: Upload db/temp handoff / db/temp-Uebergabe hochladen
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pflegestellen-db-temp-${{ github.run_id }}-${{ github.run_attempt }}
+          path: db/temp/pflegestellen.csv
+          if-no-files-found: error
+          retention-days: 90
+      - name: Failure summary / Fehlerzusammenfassung
+        if: failure()
+        run: |
+          echo '## ETL failed / ETL fehlgeschlagen' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Existing app data is unchanged. Check the failed step, configuration and source availability before rerunning.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Bestehende App-Daten bleiben erhalten. Fehlerhaften Schritt, Konfiguration und Quelle vor erneutem Start pruefen.' >> "$GITHUB_STEP_SUMMARY"
+
+  # CSV auf INT und PROD ablegen (Issue #85: importiert wird per Server-Cron,
+  # scripts/import_latest_centers.sh). Gleiche Schritte, eigene Secrets:
+  # INT = SSH_HOST/SSH_USER/SSH_PRIVATE_KEY, PROD = *_PROD (Environment PROD).
+  # PROD ist aus, solange PUBLIC_HOST_PROD fehlt.
+  stage:
+    name: stage (${{ matrix.stage }})
+    needs: import
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stage: INT
+            suffix: ""
+            enabled: true
+          - stage: PROD
+            suffix: _PROD
+            enabled: ${{ vars.PUBLIC_HOST_PROD != '' }}
+    environment: ${{ matrix.stage }}
+    steps:
+      - name: PROD aktiv? / PROD active?
+        if: ${{ !matrix.enabled }}
+        run: echo "::notice::${{ matrix.stage }} noch nicht eingerichtet (PUBLIC_HOST_PROD leer) - uebersprungen."
+      - name: Download db/temp handoff / db/temp-Uebergabe laden
+        if: ${{ matrix.enabled }}
+        uses: actions/download-artifact@v7
+        with:
+          name: pflegestellen-db-temp-${{ github.run_id }}-${{ github.run_attempt }}
+          path: db/temp
       # Issue #85: Der Workflow legt die CSV nur noch auf dem Server ab (scp).
       # Pruefung gegen die DB (Sperrvermerk) und Import macht der Server-Cron
       # (scripts/import_latest_centers.sh), nicht mehr dieser Workflow.
       - name: Prepare database server / Datenbankserver vorbereiten
-        if: github.ref == 'refs/heads/main'
+        if: ${{ matrix.enabled }}
         uses: appleboy/ssh-action@v1
         with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          host: ${{ secrets[format('SSH_HOST{0}', matrix.suffix)] }}
+          port: ${{ secrets[format('SSH_PORT{0}', matrix.suffix)] || 22 }}
+          username: ${{ secrets[format('SSH_USER{0}', matrix.suffix)] }}
+          key: ${{ secrets[format('SSH_PRIVATE_KEY{0}', matrix.suffix)] }}
           script: |
             set -eu
             cd /opt/pl2-hfh
@@ -110,18 +157,23 @@ jobs:
             docker compose config --services | grep -Fxq app-db
             mkdir -p db/temp
       - name: Copy CSV to database server / CSV zum Datenbankserver kopieren
-        if: github.ref == 'refs/heads/main'
+        if: ${{ matrix.enabled }}
         uses: appleboy/scp-action@v1
         with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          host: ${{ secrets[format('SSH_HOST{0}', matrix.suffix)] }}
+          port: ${{ secrets[format('SSH_PORT{0}', matrix.suffix)] || 22 }}
+          username: ${{ secrets[format('SSH_USER{0}', matrix.suffix)] }}
+          key: ${{ secrets[format('SSH_PRIVATE_KEY{0}', matrix.suffix)] }}
           source: db/temp/pflegestellen.csv
           target: /opt/pl2-hfh/db/temp/
+          # Ohne strip_components legt scp-action den Quellpfad mit an
+          # (.../db/temp/db/temp/pflegestellen.csv) - der Import-Cron liest
+          # aber db/temp/pflegestellen.csv.
+          strip_components: 2
           overwrite: true
       - name: Failure summary / Fehlerzusammenfassung
         if: failure()
         run: |
-          echo '## ETL failed / ETL fehlgeschlagen' >> "$GITHUB_STEP_SUMMARY"
+          echo '## CSV staging failed (${{ matrix.stage }}) / CSV-Ablage fehlgeschlagen' >> "$GITHUB_STEP_SUMMARY"
           echo 'Existing app data is unchanged. The CSV is only staged on the database server; the actual import runs server-side via scripts/import_latest_centers.sh (see /var/log/pl2-hfh/import-centers.log).' >> "$GITHUB_STEP_SUMMARY"
           echo 'Bestehende App-Daten bleiben erhalten. Die CSV wird nur auf dem Datenbankserver abgelegt; der eigentliche Import laeuft serverseitig per scripts/import_latest_centers.sh (Log: /var/log/pl2-hfh/import-centers.log). Fehlerhaften Schritt, Konfiguration und Quelle vor erneutem Start pruefen.' >> "$GITHUB_STEP_SUMMARY"
