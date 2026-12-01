@@ -253,6 +253,15 @@ jobs:
             echo "::warning::Variable PUBLIC_HOST${{ inputs.suffix }} nicht gesetzt - externer Check uebersprungen."
             exit 0
           fi
+            # ANFANG GEÄNDERT ISSUE #60
+            admin_enabled="$(sed -n 's/^KEYCLOAK_ADMIN_ENABLED=//p' .env | tail -n1)"
+            if [ "$admin_enabled" = true ] || [ "$admin_enabled" = 1 ]; then
+              admin_secret="$(sed -n 's/^KEYCLOAK_ADMIN_CLIENT_SECRET=//p' .env | tail -n1)"
+              case "$admin_secret" in
+                ""|change-me) echo "::error::Admin-Client-Secret fehlt bei aktivierter Benutzerverwaltung."; exit 1 ;;
+              esac
+            fi
+            # ENDE GEÄNDERT ISSUE #60
           for i in 1 2 3; do
             if curl -fsS --max-time 15 "https://${HOST}/healthz"; then echo; exit 0; fi
             sleep 10
