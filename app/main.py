@@ -19,6 +19,7 @@ from app.mail_models import ensure_mail_history_table
 from app.maintenance import ensure_manual_maintenance_columns
 from app.routers import admin, centers, mail
 from app.security import SecurityHeadersMiddleware
+
 settings = get_settings()
 
 logging.basicConfig(level=settings.log_level.upper())
