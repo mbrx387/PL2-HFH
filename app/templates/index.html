@@ -505,13 +505,24 @@
                     <form id="user-create-form" class="user-create-form">
                         <div class="form-field"><label for="user-username">Benutzername *</label><input id="user-username" required maxlength="100" autocomplete="off"></div>
                         <div class="form-field"><label for="user-email">E-Mail-Adresse *</label><input id="user-email" type="email" required maxlength="254"></div>
-                        <div class="form-field"><label for="user-password">Temporäres Passwort *</label><input id="user-password" type="password" required minlength="12" autocomplete="new-password"></div>
+                        <!-- ANFANG GEÄNDERT ISSUE #53 -->
+                        <p class="field-help">Ein zufälliges Startpasswort wird einmalig angezeigt. Sicher und persönlich übergeben.</p>
+                        <!-- ENDE GEÄNDERT ISSUE #53 -->
                         <div class="form-field"><label for="user-group">Zugriffsgruppe *</label>
                             <select id="user-group" required><option value="Lesend">Lesend</option><option value="Redaktion">Redaktion</option><option value="Admins">Admins</option></select>
                        </div>
                         <button class="action-button" type="submit">Benutzer anlegen</button>
                     </form>
                     <p id="user-message" class="form-message" role="status" aria-live="polite"></p>
+                <!-- ANFANG NEU ISSUE #53 -->
+                    <dialog id="temporary-password-dialog">
+                        <h3>Temporäres Passwort</h3>
+                        <p>Nur nach Identitätsprüfung sicher übergeben. Nicht in Tickets oder Logs speichern.</p>
+                        <label for="temporary-password-value">Einmalig angezeigtes Passwort</label>
+                        <input id="temporary-password-value" readonly autocomplete="off" spellcheck="false">
+                        <form method="dialog"><button type="submit" class="secondary-button">Schließen</button></form>
+                    </dialog>
+                    <!-- ENDE NEU ISSUE #53 -->
                 </section>
              <section class="directory-panel">
                     <div class="results-header"><h3>Benutzerkonten</h3><button type="button" class="secondary-button" id="users-refresh">Aktualisieren</button></div>
