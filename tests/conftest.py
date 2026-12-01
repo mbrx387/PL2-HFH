@@ -15,6 +15,9 @@ TEST_CSV = str(Path(__file__).parent / "data" / "centers.csv")
 BASE_ENV = {
     "ENVIRONMENT": "development",
     "AUTH_ENABLED": "false",
+    # ANFANG NEU ISSUE #60
+    "KEYCLOAK_ADMIN_ENABLED": "false",
+    # ENDE NEU ISSUE #60
     "DATABASE_URL": "sqlite://",
     "SECRET_KEY": "x" * 40,
     "OIDC_ISSUER": "",
@@ -41,6 +44,11 @@ def _build_app(monkeypatch: pytest.MonkeyPatch, **overrides: str):
     import app.main as main
 
     importlib.reload(auth)
+    # ANFANG NEU ISSUE #60
+    from app.routers import admin
+
+    importlib.reload(admin)
+    # ENDE NEU ISSUE #60
     importlib.reload(main)
 
     from app.models import Center, Service
