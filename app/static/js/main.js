@@ -954,22 +954,35 @@ async function loadUsers() {
         });
          actions.appendChild(groupSelect);
        actions.appendChild(saveGroupButton);
-        for (const [endpoint, label] of [["logout", "Sitzungen beenden"], ["reset-otp", "OTP zurücksetzen"]]) {
+      // ANFANG GEÄNDERT ISSUE #53
+      for (const [endpoint, label] of [
+        ["logout", "Sitzungen beenden"],
+        ["reset-otp", "OTP zurücksetzen"],
+        ["reset-password", "Passwort zurücksetzen"],
+      ]) {
         const action = el("button", "secondary-button", label);
         action.type = "button";
+        const recovery = endpoint !== "logout";
+        action.disabled = recovery && (user.is_self || !user.enabled || !user.group || user.group === "Admins");
         action.addEventListener("click", async () => {
-          if (!confirm(`${label}: ${user.username}?`)) return;
+          const question = recovery ? `Identität von „${user.username}“ geprüft? ${label}?` : `${label}: ${user.username}?`;
+          if (!confirm(question)) return;
           action.disabled = true;
           try {
-            await api(`/api/admin/users/${encodeURIComponent(user.id)}/${endpoint}`, {
+            const result = await api(`/api/admin/users/${encodeURIComponent(user.id)}/${endpoint}`, {
               method: "POST", headers: {"X-CSRF-Token": adminCsrf},
             });
+            if (endpoint === "reset-password") showTemporaryPassword(result);
             setMessage(message, "Aktion in Keycloak ausgeführt.", "success");
-          } catch (error) { setMessage(message, error.message, "error"); }
-          finally { action.disabled = false; }
+          } catch (error) {
+            setMessage(message, error.message, "error");
+          } finally {
+            action.disabled = false;
+          }
         });
         actions.appendChild(action);
       }
+      // ENDE GEÄNDERT ISSUE #53
     
       actions.appendChild(button);
       row.appendChild(actions);
@@ -984,6 +997,17 @@ async function loadUsers() {
   }
 }
 
+// ANFANG NEU ISSUE #53
+function showTemporaryPassword(result) {
+  const dialog = $("temporary-password-dialog");
+  const field = $("temporary-password-value");
+  if (!result?.temporary_password) throw new Error("Kein Startpasswort erhalten. Konto prüfen.");
+  field.value = result.temporary_password;
+  dialog.showModal();
+  field.select();
+}
+// ENDE NEU ISSUE #53
+
 // Formular sendet Daten an FastAPI; Keycloak wird nicht im Browser angesprochen.
 async function createUser(event) {
   event.preventDefault();
@@ -993,18 +1017,25 @@ async function createUser(event) {
   button.disabled = true;
 
   try {
-    await api("/api/admin/users", {
+   // ANFANG GEÄNDERT ISSUE #53
+    const result = await api("/api/admin/users", {
+    // ENDE GEÄNDERT ISSUE #53
       method: "POST",
       // CSRF-Schutz
       headers: { "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
       body: JSON.stringify({
         username: $("user-username").value.trim(),
         email: $("user-email").value.trim(),
-        password: $("user-password").value,
+        // ANFANG GEÄNDERT ISSUE #53
+        // Startpasswort wird vom Server erzeugt.
+        // ENDE GEÄNDERT ISSUE #53
         group: $("user-group").value,
       }),
     });
     form.reset();
+     // ANFANG NEU ISSUE #53
+    showTemporaryPassword(result);
+    // ENDE NEU ISSUE #53
     setMessage(message, "Benutzer erfolgreich angelegt.", "success");
     await loadUsers();
   } catch (error) {
@@ -1021,6 +1052,11 @@ async function createUser(event) {
 function bindEvents() {
  // Admin-Funktionen nur binden, wenn der Bereich vorhanden ist.
   if (canManageUsers) {
+    // ANFANG NEU ISSUE #53
+    $("temporary-password-dialog").addEventListener("close", () => {
+      $("temporary-password-value").value = "";
+    });
+    // ENDE NEU ISSUE #53
     const userForm = $("user-create-form");
     const usersRefresh = $("users-refresh");
     if (userForm) userForm.addEventListener("submit", createUser);
