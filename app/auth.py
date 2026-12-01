@@ -14,9 +14,7 @@ from urllib.parse import urlencode
 
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, HTTPException, Request
-# ANFANG GEÄNDERT ISSUE #60
 from fastapi.responses import JSONResponse, RedirectResponse
-# ENDE GEÄNDERT ISSUE #60
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import get_settings
