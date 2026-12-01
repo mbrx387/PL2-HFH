@@ -13,11 +13,15 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.auth import LoginRequiredMiddleware, has_permission
 from app.auth import router as auth_router
-from app.config import get_settings
+# ANFANG GEÄNDERT ISSUE #60
+from app.config import get_settings, is_placeholder
+# ENDE GEÄNDERT ISSUE #60
 from app.database import engine
 from app.mail_models import ensure_mail_history_table
 from app.maintenance import ensure_manual_maintenance_columns
-from app.routers import centers, mail
+# ANFANG GEÄNDERT ISSUE #60
+from app.routers import admin, centers, mail
+# ENDE GEÄNDERT ISSUE #60
 from app.security import SecurityHeadersMiddleware
 
 settings = get_settings()
@@ -41,6 +45,15 @@ async def lifespan(app: FastAPI):
             "App neu starten - oder fuer lokale Entwicklung ohne Login AUTH_ENABLED=false "
             "setzen (NICHT fuer den Produktivbetrieb)."
         )
+
+     # ANFANG NEU ISSUE #60
+    if settings.keycloak_admin_enabled and (
+        not settings.auth_enabled
+        or is_placeholder(settings.keycloak_admin_client_id)
+        or is_placeholder(settings.keycloak_admin_client_secret)
+    ):
+        raise RuntimeError("KEYCLOAK_ADMIN_ENABLED erfordert OIDC und Admin-Client-Zugangsdaten")
+    # ENDE NEU ISSUE #60
     if settings.is_production and settings.secret_key_is_weak:
         raise RuntimeError(
             "SECRET_KEY ist ein Platzhalter oder kuerzer als 32 Zeichen - das darf im "
@@ -118,6 +131,10 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(centers.router)
 app.include_router(mail.router)
+# ANFANG NEU ISSUE #60
+if settings.auth_enabled and settings.keycloak_admin_enabled:
+    app.include_router(admin.router)
+# ENDE NEU ISSUE #60
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
@@ -152,10 +169,11 @@ def index(request: Request):
     # Nur fuer die Anzeige (Menuepunkt "Datenpflege" ein-/ausblenden); die
     # eigentliche Pruefung passiert serverseitig in require_permission().
     can_edit = has_permission(user, "write_centers") if settings.auth_enabled else True
-    # Eigene Berechtigung für Benutzerverwaltung
-    # Benutzerverwaltung bis zur Einrichtung des
-    # Keycloak-Service-Accounts deaktiviert.
-    can_manage_users = False
+    # ANFANG GEÄNDERT ISSUE #60
+    can_manage_users = (
+        settings.auth_enabled and settings.keycloak_admin_enabled and has_permission(user, "manage_users")
+    )
+    # ENDE GEÄNDERT ISSUE #60
     # CSRF-Token pro Sitzung, nur fuer Admin-Formulare
     import secrets
     if can_manage_users and 'admin_csrf' not in request.session:
