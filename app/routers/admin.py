@@ -1,12 +1,16 @@
 #geschuetzte Benutzerverwaltung
 
+# ANFANG GEÄNDERT ISSUE #53
 import hmac
 import logging
 import re
-from urllib.parse import urlsplit
+import secrets
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+# ENDE GEÄNDERT ISSUE #53
 
 from app.auth import require_permission
 from app.config import get_settings
@@ -16,9 +20,11 @@ logger = logging.getLogger(__name__)
 # niemals Admin-API ohne echte Admin-Sitzung
 async def require_admin_session(user: dict =
     Depends(require_permission("manage_users"))):
-    if not get_settings().auth_enabled or not user:
+    # ANFANG GEÄNDERT ISSUE #60
+    if not get_settings().auth_enabled or not get_settings().keycloak_admin_enabled or not user:
         raise HTTPException(403, 'Admin-Anmeldung erforderlich')
-        return user
+    return user
+    # ENDE GEÄNDERT ISSUE #60
 
 router = APIRouter(prefix='/api/admin', tags=['admin'], dependencies=[Depends(require_admin_session)])
 UID_RE = re.compile(r'^[0-9a-fA-F-]{36}$')
@@ -26,7 +32,9 @@ UID_RE = re.compile(r'^[0-9a-fA-F-]{36}$')
 class CreateUser(BaseModel):
     username: str = Field(min_length=3, max_length=100, pattern=r'^[a-zA-Z0-9._@-]+$')
     email: str = Field(min_length=3, max_length=254)
-    password: str = Field(min_length=12, max_length=256)
+    # ANFANG GEÄNDERT ISSUE #53
+    # Das temporaere Passwort wird ausschliesslich serverseitig erzeugt.
+    # ENDE GEÄNDERT ISSUE #53
     group: str
 
 class EnabledUpdate(BaseModel):
@@ -40,6 +48,22 @@ def validate_uid(uid):
     if not UID_RE.fullmatch(uid):
         raise HTTPException(422, 'Ungueltige Benutzer-ID')
     return uid
+
+# ANFANG NEU ISSUE #60
+def is_service_account(user):
+    return bool(user.get('serviceAccountClientId')) or (
+        user.get('username') or ''
+    ).casefold().startswith('service-account-')
+
+
+async def managed_user(kc, uid):
+    user = await kc.request('GET', f'users/{uid}')
+    if not user:
+        raise HTTPException(404, 'Benutzer nicht gefunden')
+    if is_service_account(user):
+        raise HTTPException(403, 'Technische Konten sind geschuetzt')
+    return user
+# ENDE NEU ISSUE #60
 
 
 def check_csrf(request: Request):
@@ -76,6 +100,10 @@ async def list_users(request: Request):
         )
         result = []
         for u in users:
+            # ANFANG NEU ISSUE #60
+            if is_service_account(u):
+                continue
+            # ENDE NEU ISSUE #60
             assigned = await kc.user_groups(u['id'])
             app_groups = [g['name'] for g in assigned if g.get('name') in GROUPS]
             group = app_groups[0] if len(app_groups) == 1 else None
@@ -92,14 +120,11 @@ async def create_user(payload: CreateUser, request: Request):
         raise HTTPException(422, 'Ungueltige Zugriffsgruppe')
     if '@' not in payload.email or payload.email.startswith('@') or payload.email.endswith('@'):
         raise HTTPException(422, 'Ungueltige E-Mail-Adresse')
-    if (
-        payload.username.casefold() in payload.password.casefold() 
-        or str(payload.email).casefold() in payload.password.casefold()
-    ):
-        raise HTTPException(
-            422,
-            'Passwort darf Benutzername und E-Mail nicht enthalten'
-        )
+    # ANFANG GEÄNDERT ISSUE #53
+    if payload.username.casefold().startswith('service-account-'):
+        raise HTTPException(422, 'Reservierter Benutzername')
+    password = generate_password(payload.username, payload.email)
+    # ENDE GEÄNDERT ISSUE #53
     async with KeycloakAdmin() as kc:
         await kc.groups()  # Fail-fast bei falscher Realm-Konfiguration
         await kc.request(
@@ -117,7 +142,9 @@ async def create_user(payload: CreateUser, request: Request):
             'credentials': [
                 {
                     'type': 'password', 
-                    'value': payload.password, 
+                    # ANFANG GEÄNDERT ISSUE #53
+                    'value': password,
+                    # ENDE GEÄNDERT ISSUE #53
                     'temporary': True
                 }
             ]
@@ -144,7 +171,9 @@ async def create_user(payload: CreateUser, request: Request):
             await kc.request('PUT', f'users/{uid}', json={'enabled': False})
             raise
     audit(request, 'create_user', uid)
-    return {'id': uid, 'username': payload.username}
+     # ANFANG GEÄNDERT ISSUE #53
+    return password_response(uid, password, status_code=201, username=payload.username)
+    # ENDE GEÄNDERT ISSUE #53
 
 
 @router.put('/users/{uid}/enabled')
@@ -156,6 +185,9 @@ async def update_enabled(uid: str, payload: EnabledUpdate, request: Request):
             409,
             'Eigenes Konto kann nicht deaktiviert werden')
     async with KeycloakAdmin() as kc:
+        # ANFANG NEU ISSUE #60
+        await managed_user(kc, uid)
+        # ENDE NEU ISSUE #60
         if not payload.enabled:
             groups = await kc.user_groups(uid)
             if any(g.get('name') == 'Admins' for g in groups):
@@ -179,6 +211,9 @@ async def update_group(uid: str, payload: GroupUpdate, request: Request):
     if uid == (request.session.get('user') or {}).get('sub'):
         raise HTTPException(409, 'Eigene Gruppe kann nicht geaendert werden')
     async with KeycloakAdmin() as kc:
+        # ANFANG NEU ISSUE #60
+        await managed_user(kc, uid)
+        # ENDE NEU ISSUE #60
         current = await kc.user_groups(uid)
         if any(g.get('name') == 'Admins' for g in current) and payload.group != 'Admins':
             raise HTTPException(409, 'Admin-Konten nur in der Keycloak-Konsole herabstufen')
@@ -192,6 +227,9 @@ async def logout_user(uid: str, request: Request):
     check_csrf(request)
     uid = validate_uid(uid)
     async with KeycloakAdmin() as kc:
+        # ANFANG NEU ISSUE #60
+        await managed_user(kc, uid)
+        # ENDE NEU ISSUE #60
         await kc.request('POST', f'users/{uid}/logout')
     audit(request, 'logout_user', uid)
     return {'id': uid}
@@ -201,7 +239,9 @@ async def reset_otp(uid: str, request: Request):
     check_csrf(request)
     uid = validate_uid(uid)
     async with KeycloakAdmin() as kc:
-        user = await kc.request('GET', f'users/{uid}')
+        # ANFANG GEÄNDERT ISSUE #53
+        user = await recovery_target(kc, uid, request)
+        # ENDE GEÄNDERT ISSUE #53
         actions = list(set(user.get('requiredActions') or []) | {'CONFIGURE_TOTP'})
         await kc.request('PUT', f'users/{uid}', json={'requiredActions': actions})
         for credential in await kc.request('GET', f'users/{uid}/credentials'):
@@ -211,3 +251,55 @@ async def reset_otp(uid: str, request: Request):
         await kc.request('POST', f'users/{uid}/logout')
     audit(request, 'reset_otp', uid)
     return {'id': uid}
+
+# ANFANG NEU ISSUE #53
+def generate_password(username: str, email: str) -> str:
+    # 32 zufaellige Bytes; keine menschenlesbaren oder wiederverwendeten Vorgaben.
+    for _ in range(10):
+        password = secrets.token_urlsafe(32)
+        if all(value.casefold() not in password.casefold() for value in (username, email) if value):
+            return password
+    raise HTTPException(503, "Startpasswort konnte nicht erzeugt werden")
+
+
+def password_response(uid: str, password: str, status_code: int = 200, **extra):
+    return JSONResponse(
+        {'id': uid, 'temporary_password': password, **extra},
+        status_code=status_code,
+        headers={'Cache-Control': 'no-store', 'Pragma': 'no-cache'},
+    )
+
+
+async def recovery_target(kc, uid, request):
+    if uid == (request.session.get('user') or {}).get('sub'):
+        raise HTTPException(409, 'Eigenes Konto nur ueber Keycloak verwalten')
+    user = await managed_user(kc, uid)
+    groups = {g.get('name') for g in await kc.user_groups(uid)}
+    if 'Admins' in groups or not groups.intersection(GROUPS):
+        raise HTTPException(409, 'Admin- und gruppenlose Konten nur in der Keycloak-Konsole verwalten')
+    if not user.get('enabled'):
+        raise HTTPException(409, 'Konto ist deaktiviert')
+    return user
+
+
+@router.post('/users/{uid}/reset-password')
+async def reset_password(uid: str, request: Request):
+    check_csrf(request)
+    uid = validate_uid(uid)
+    async with KeycloakAdmin() as kc:
+        user = await recovery_target(kc, uid, request)
+        password = generate_password(user.get('username') or '', user.get('email') or '')
+        await kc.request('PUT', f'users/{uid}/reset-password', json={
+            'type': 'password', 'value': password, 'temporary': True,
+        })
+        audit(request, 'reset_password', uid)
+        try:
+            await kc.request('POST', f'users/{uid}/logout')
+        except HTTPException as exc:
+            # Passwort wurde bereits geaendert. Kein falscher Erfolg und kein Klartext im Log.
+            audit(request, 'reset_password_logout_failed', uid)
+            raise HTTPException(
+                503, 'Passwort geaendert, Sitzungsende fehlgeschlagen. Admin kontaktieren.'
+            ) from exc
+    return password_response(uid, password)
+# ENDE NEU ISSUE #53
