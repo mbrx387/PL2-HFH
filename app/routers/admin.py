@@ -1,16 +1,14 @@
 #geschuetzte Benutzerverwaltung
 
-# ANFANG GEÄNDERT ISSUE #53
 import hmac
 import logging
 import re
 import secrets
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-# ENDE GEÄNDERT ISSUE #53
 
 from app.auth import require_permission
 from app.config import get_settings
