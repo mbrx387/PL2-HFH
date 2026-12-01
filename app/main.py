@@ -13,16 +13,13 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.auth import LoginRequiredMiddleware, has_permission
 from app.auth import router as auth_router
-# ANFANG GEÄNDERT ISSUE #60
 from app.config import get_settings, is_placeholder
-# ENDE GEÄNDERT ISSUE #60
 from app.database import engine
 from app.mail_models import ensure_mail_history_table
 from app.maintenance import ensure_manual_maintenance_columns
-# ANFANG GEÄNDERT ISSUE #60
 from app.routers import admin, centers, mail
-# ENDE GEÄNDERT ISSUE #60
 from app.security import SecurityHeadersMiddleware
+
 
 settings = get_settings()
 
