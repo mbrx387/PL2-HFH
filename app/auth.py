@@ -10,6 +10,7 @@ gueltig, solange SECRET_KEY gleich bleibt), aber es gibt auch keine
 lokale Session-Datenbank. Nur Admin-Aufrufe (/api/admin/*) pruefen Konto und Gruppe frisch in Keycloak.
 """
 import logging
+from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from authlib.integrations.starlette_client import OAuth
@@ -18,6 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import get_settings
+from app.user_admin_models import access_revoked_since
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -113,6 +115,20 @@ def require_permission(permission: str):
 
     return check_permission
 
+def login_timestamp() -> str:
+    """Anmeldezeitpunkt (ISO-8601, UTC) fuer den Widerrufs-Vergleich."""
+    return datetime.now(UTC).isoformat()
+
+
+def _session_revoked(user: dict) -> bool:
+    """True, wenn die Sitzung keinen gueltigen Anmeldezeitpunkt hat oder widerrufen wurde."""
+    try:
+        login_at = datetime.fromisoformat(user["login_at"])
+    except (KeyError, TypeError, ValueError):
+        return True
+    return access_revoked_since(str(user.get("sub") or ""), login_at)
+
+
 class LoginRequiredMiddleware(BaseHTTPMiddleware):
     """Erzwingt einen gueltigen Keycloak-Login fuer alle uebrigen Routen.
 
@@ -132,6 +148,14 @@ class LoginRequiredMiddleware(BaseHTTPMiddleware):
 
         user = request.session.get("user")
         if not user:
+            next_qs = urlencode({"next": path})
+            return RedirectResponse(url=f"/auth/login?{next_qs}")
+
+        # Rechte wurden geaendert (oder die Sitzung ist veraltet): neu anmelden.
+        if _session_revoked(user):
+            request.session.clear()
+            if path.startswith("/api/"):
+                return JSONResponse({"detail": "Bitte neu anmelden"}, status_code=401)
             next_qs = urlencode({"next": path})
             return RedirectResponse(url=f"/auth/login?{next_qs}")
 
@@ -171,6 +195,7 @@ async def callback(request: Request):
         # Issue #85: landet als manuell_geaendert_von im Sperrvermerk.
         "preferred_username": userinfo.get("preferred_username"),
         "roles": extract_app_roles(userinfo),
+        "login_at": login_timestamp(),
     }
     # id_token wird fuer den vollstaendigen Logout (End-Session bei Keycloak,
     # nicht nur lokal) gebraucht.

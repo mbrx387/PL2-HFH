@@ -107,6 +107,10 @@ async function api(path, options = {}) {
     ...options,
   });
   const type = res.headers.get("content-type") || "";
+  if (res.status === 401) {
+    window.location.reload();
+    throw new Error("Sitzung abgelaufen – bitte erneut anmelden.");
+  }
   if (res.redirected || (res.status !== 204 && !type.includes("application/json"))) {
     window.location.reload();
     throw new Error("Sitzung abgelaufen – bitte erneut anmelden.");

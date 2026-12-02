@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from app.auth import require_permission
 from app.config import get_settings
 from app.keycloak_admin import GROUPS, KeycloakAdmin
+from app.user_admin_models import revoke_access
 
 logger = logging.getLogger(__name__)
 # niemals Admin-API ohne echte Admin-Sitzung
@@ -211,6 +212,7 @@ async def update_enabled(uid: str, payload: EnabledUpdate, request: Request):
         await kc.request('PUT', f'users/{uid}', json={'enabled': payload.enabled})
         if not payload.enabled:
             await kc.request('POST', f'users/{uid}/logout')
+    revoke_access(uid)
     audit(request, 'enable_user' if payload.enabled else 'disable_user', uid)
     return {'id': uid, 'enabled': payload.enabled}
 
@@ -232,6 +234,7 @@ async def update_group(uid: str, payload: GroupUpdate, request: Request):
             raise HTTPException(409, 'Admin-Konten nur in der Keycloak-Konsole herabstufen')
         await kc.set_group(uid, payload.group)
         await kc.request('POST', f'users/{uid}/logout')
+    revoke_access(uid)
     audit(request, 'set_group_' + payload.group if payload.group is not None else 'remove_group', uid)
     return {'id': uid, 'group': payload.group}
 
@@ -244,6 +247,7 @@ async def logout_user(uid: str, request: Request):
         await managed_user(kc, uid)
         # ENDE NEU ISSUE #60
         await kc.request('POST', f'users/{uid}/logout')
+    revoke_access(uid)
     audit(request, 'logout_user', uid)
     return {'id': uid}
 
@@ -262,6 +266,7 @@ async def reset_otp(uid: str, request: Request):
                 from urllib.parse import quote
                 await kc.request('DELETE', f'users/{uid}/credentials/{quote(credential["id"], safe="")}')
         await kc.request('POST', f'users/{uid}/logout')
+    revoke_access(uid)
     audit(request, 'reset_otp', uid)
     return {'id': uid}
 
@@ -305,6 +310,9 @@ async def reset_password(uid: str, request: Request):
         await kc.request('PUT', f'users/{uid}/reset-password', json={
             'type': 'password', 'value': password, 'temporary': True,
         })
+        # Altes Passwort ist ungueltig: Zugriff sofort widerrufen, auch wenn
+        # das Beenden der Keycloak-Sitzung unten scheitern sollte.
+        revoke_access(uid)
         audit(request, 'reset_password', uid)
         try:
             await kc.request('POST', f'users/{uid}/logout')

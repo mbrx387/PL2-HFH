@@ -17,6 +17,7 @@ from app.config import get_settings, is_placeholder
 from app.database import engine
 from app.mail_models import ensure_mail_history_table
 from app.maintenance import ensure_manual_maintenance_columns
+from app.user_admin_models import ensure_user_admin_tables
 from app.routers import admin, centers, mail
 from app.security import SecurityHeadersMiddleware
 
@@ -84,6 +85,8 @@ async def lifespan(app: FastAPI):
     # Issue #85: Sperrvermerk-Spalten (manuell_gepflegt/-von/-am) in centers
     # anlegen, falls sie fehlen (db/init/003 deckt nur frische Volumes ab).
     ensure_manual_maintenance_columns(engine)
+    # Widerrufstabelle fuer sofortige Rechteaenderungen (app/user_admin_models.py).
+    ensure_user_admin_tables(engine)
     logger.info("PostgreSQL-Verbindung und Schema sind bereit.")
     yield
     engine.dispose()

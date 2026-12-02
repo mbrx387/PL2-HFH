@@ -296,6 +296,8 @@ def test_history_is_sorted_paginated_and_filterable(client):
 
 def _session_cookie(secret: str, user: dict) -> str:
     """Erzeugt ein Session-Cookie wie Starlette nach einem erfolgreichen Login."""
+    # Wie der Login-Callback: ohne login_at verlangt die Middleware eine neue Anmeldung.
+    user = {"login_at": datetime.now(UTC).isoformat(), **user}
     data = b64encode(json.dumps({"user": user}).encode("utf-8"))
     return TimestampSigner(secret).sign(data).decode("utf-8")
 
