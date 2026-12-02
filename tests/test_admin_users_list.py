@@ -23,6 +23,7 @@ class FakeKC:
     locked: set = set()
     calls: list = []
     down = False
+    lock_errors: dict = {}
 
     async def __aenter__(self):
         if FakeKC.down:
@@ -47,6 +48,8 @@ class FakeKC:
 
     async def is_locked(self, uid):
         FakeKC.calls.append(("GET", f"attack-detection/{uid}"))
+        if uid in FakeKC.lock_errors:
+            raise HTTPException(FakeKC.lock_errors[uid], "Fehler")
         return uid in FakeKC.locked
 
     async def user_groups(self, uid):
@@ -57,7 +60,7 @@ class FakeKC:
 @pytest.fixture
 def client(make_app, monkeypatch):
     FakeKC.users, FakeKC.members, FakeKC.locked = [], {}, set()
-    FakeKC.calls, FakeKC.down = [], False
+    FakeKC.calls, FakeKC.down, FakeKC.lock_errors = [], False, {}
     app = make_app(**ENV)
     from app.auth import oauth
     from app.routers import admin
@@ -146,3 +149,20 @@ def test_list_503_when_keycloak_down(client):
     FakeKC.down = True
     assert client.get("/api/admin/users").status_code == 503
     assert client.get("/api/centers").status_code == 200
+
+
+def test_list_survives_failing_lock_checks(client):
+    FakeKC.users = [_user("gone"), _user("broken"), _user("lock")]
+    FakeKC.lock_errors = {"gone": 404, "broken": 502}
+    FakeKC.locked = {"lock"}
+    users = _by_id(client.get("/api/admin/users"))
+    assert set(users) == {"gone", "broken", "lock"}
+    assert users["gone"]["status"] == "aktiv"
+    assert users["broken"]["status"] == "aktiv"
+    assert users["lock"]["status"] == "gesperrt"
+
+
+def test_list_user_in_two_groups_has_no_group(client):
+    FakeKC.users = [_user("u1")]
+    FakeKC.members = {"g-l": ["u1"], "g-a": ["u1"]}
+    assert _by_id(client.get("/api/admin/users"))["u1"]["group"] is None

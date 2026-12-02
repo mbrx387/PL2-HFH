@@ -129,7 +129,12 @@ async def list_users(request: Request):
 
         async def locked(uid):
             async with limit:
-                return await kc.is_locked(uid)
+                try:
+                    return await kc.is_locked(uid)
+                except HTTPException as exc:
+                    # Ein einzelner Fehler darf die Liste nicht kippen: als nicht gesperrt werten.
+                    logger.warning('Sperr-Status nicht lesbar (id=%s, HTTP %s)', uid, exc.status_code)
+                    return False
 
         active = [u['id'] for u in users if u.get('enabled', False)]
         flags = await asyncio.gather(*(locked(uid) for uid in active))
