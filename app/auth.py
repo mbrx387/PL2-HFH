@@ -7,7 +7,7 @@ Sessionmodell bleibt unabhaengig von der persistenten PostgreSQL-Datenbank und
 bedeutet:
 ein Neustart der App invalidiert keine bestehenden Logins (das Cookie bleibt
 gueltig, solange SECRET_KEY gleich bleibt), aber es gibt auch keine
-lokale Session-Datenbank. Geschuetzte Anfragen pruefen die konkrete Keycloak-Sitzung und Gruppen.
+lokale Session-Datenbank. Nur Admin-Aufrufe (/api/admin/*) pruefen Konto und Gruppe frisch in Keycloak.
 """
 import logging
 from urllib.parse import urlencode
@@ -18,7 +18,6 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import get_settings
-from app.keycloak_admin import KeycloakAdmin
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -114,28 +113,6 @@ def require_permission(permission: str):
 
     return check_permission
 
-async def validate_keycloak_session(user: dict) -> bool:
-    uid, sid = user.get("sub"), user.get("sid")
-    if not uid or not sid:
-        return False
-    async with KeycloakAdmin() as kc:
-        try:
-            account = await kc.request("GET", f"users/{uid}")
-            if not account or not account.get("enabled"):
-                return False
-            sessions = await kc.request("GET", f"users/{uid}/sessions")
-            if not any(session.get("id") == sid for session in sessions):
-                return False
-            groups = await kc.user_groups(uid)
-            ids = await kc.groups()
-        except HTTPException as exc:
-            if exc.status_code == 404:
-                return False
-            raise
-        mapping = {ids["Lesend"]: "reader", ids["Redaktion"]: "editor", ids["Admins"]: "admin"}
-        user["roles"] = sorted({mapping[g["id"]] for g in groups if g.get("id") in mapping})
-        return bool(user["roles"])
-
 class LoginRequiredMiddleware(BaseHTTPMiddleware):
     """Erzwingt einen gueltigen Keycloak-Login fuer alle uebrigen Routen.
 
@@ -158,16 +135,6 @@ class LoginRequiredMiddleware(BaseHTTPMiddleware):
             next_qs = urlencode({"next": path})
             return RedirectResponse(url=f"/auth/login?{next_qs}")
 
- # ANFANG GEÄNDERT ISSUE #60
-        if settings.keycloak_admin_enabled:
-            try:
-                valid = await validate_keycloak_session(user)
-            except HTTPException:
-                return JSONResponse({"detail": "Anmeldung momentan nicht pruefbar"}, status_code=503)
-            if not valid:
-                request.session.clear()
-                return JSONResponse({"detail": "Sitzung nicht mehr gueltig"}, status_code=403)
- # ENDE GEÄNDERT ISSUE #60
         return await call_next(request)
 
 

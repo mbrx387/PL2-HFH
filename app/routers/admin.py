@@ -4,7 +4,7 @@ import hmac
 import logging
 import re
 import secrets
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -16,13 +16,28 @@ from app.keycloak_admin import GROUPS, KeycloakAdmin
 
 logger = logging.getLogger(__name__)
 # niemals Admin-API ohne echte Admin-Sitzung
+async def verify_admin_account(user_id: str) -> bool:
+    """Prueft frisch in Keycloak: Konto aktiv und in der Gruppe Admins."""
+    async with KeycloakAdmin() as kc:
+        try:
+            account = await kc.request("GET", f"users/{quote(user_id, safe='')}")
+            if not account or not account.get("enabled"):
+                return False
+            groups = await kc.user_groups(user_id)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+    return any(g.get("name") == "Admins" for g in groups)
+
+
 async def require_admin_session(user: dict =
     Depends(require_permission("manage_users"))):
-    # ANFANG GEÄNDERT ISSUE #60
     if not get_settings().auth_enabled or not get_settings().keycloak_admin_enabled or not user:
         raise HTTPException(403, 'Admin-Anmeldung erforderlich')
+    if not await verify_admin_account(user["sub"]):
+        raise HTTPException(403, "Admin-Rechte in Keycloak nicht mehr vorhanden - bitte neu anmelden")
     return user
-    # ENDE GEÄNDERT ISSUE #60
 
 router = APIRouter(prefix='/api/admin', tags=['admin'], dependencies=[Depends(require_admin_session)])
 UID_RE = re.compile(r'^[0-9a-fA-F-]{36}$')

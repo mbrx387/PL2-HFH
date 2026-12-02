@@ -15,6 +15,7 @@ def test_admin_switch(make_app, monkeypatch, enabled):
         KEYCLOAK_ADMIN_CLIENT_SECRET="admin-test" if enabled else "",
     )
     from app.auth import oauth
+    from app.routers import admin
 
     async def login(request):
         info = {"sub": "actor", "roles": ["admin"]}
@@ -22,16 +23,14 @@ def test_admin_switch(make_app, monkeypatch, enabled):
             info["sid"] = "session"
         return {"userinfo": info}
 
-    validate = AsyncMock(return_value=True)
     monkeypatch.setattr(oauth.keycloak, "authorize_access_token", login)
-    monkeypatch.setattr("app.auth.validate_keycloak_session", validate)
+    monkeypatch.setattr(admin, "verify_admin_account", AsyncMock(return_value=True))
     with TestClient(app) as client:
         assert client.get("/auth/callback", follow_redirects=False).status_code == 307
         page = client.get("/")
         assert page.status_code == 200
         assert ('data-can-manage-users="true"' in page.text) is enabled
         assert ("/api/admin/users" in app.openapi()["paths"]) is enabled
-        assert bool(validate.await_count) is enabled
         if not enabled:
             assert client.get("/api/admin/users").status_code == 404
 # ENDE NEU ISSUE #60
@@ -57,7 +56,7 @@ def test_password_reset(make_app, monkeypatch, role, csrf, group, expected):
         return {"userinfo": {"sub": "actor", "sid": "session", "roles": [role]}}
 
     monkeypatch.setattr(oauth.keycloak, "authorize_access_token", login)
-    monkeypatch.setattr("app.auth.validate_keycloak_session", AsyncMock(return_value=True))
+    monkeypatch.setattr(admin, "verify_admin_account", AsyncMock(return_value=True))
     calls = []
 
     class FakeKC:
