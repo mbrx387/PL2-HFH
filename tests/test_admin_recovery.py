@@ -154,7 +154,13 @@ def admin_client(make_app, monkeypatch):
             return [{"name": "Lesend"}]
 
         async def groups(self):
-            return []
+            return {"Lesend": "g-l", "Redaktion": "g-r", "Admins": "g-a"}
+
+        async def group_members(self, group_id):
+            return [{"id": UID}] if group_id == "g-l" else []
+
+        async def is_locked(self, uid):
+            return False
 
         async def set_group(self, uid, group):
             calls.append(("GROUP", uid, group))

@@ -1,5 +1,6 @@
 #geschuetzte Benutzerverwaltung
 
+import asyncio
 import hmac
 import logging
 import re
@@ -13,7 +14,7 @@ from pydantic import BaseModel, Field
 from app.auth import require_permission
 from app.config import get_settings
 from app.keycloak_admin import GROUPS, KeycloakAdmin
-from app.user_admin_models import read_audit, revoke_access, write_audit
+from app.user_admin_models import last_logins, read_audit, revoke_access, write_audit
 
 logger = logging.getLogger(__name__)
 
@@ -105,29 +106,60 @@ async def list_audit(limit: int = Query(50, ge=1, le=100), before: int | None = 
     return read_audit(limit, before)
 
 
+SETUP_ACTIONS = ('UPDATE_PASSWORD', 'CONFIGURE_TOTP')
+
+
 @router.get('/users')
 async def list_users(request: Request):
+    own_id = (request.session.get('user') or {}).get('sub')
     async with KeycloakAdmin() as kc:
         users = await kc.request(
-            'GET', 
-            'users', 
-            params={
-                'max': 100,
-                'first': 0,
-                'briefRepresentation': 'true'
-            }
-        )
-        result = []
-        for u in users:
-            if is_service_account(u):
-                continue
-            assigned = await kc.user_groups(u['id'])
-            app_groups = [g['name'] for g in assigned if g.get('name') in GROUPS]
-            group = app_groups[0] if len(app_groups) == 1 else None
-            result.append({'id': u['id'], 'username': u.get('username', ''), 'email': u.get('email', ''),
-                           'enabled': u.get('enabled', False), 'group': group,
-                           'is_self': u['id'] == (request.session.get('user') or {}).get('sub')})
-        return result
+            'GET', 'users', params={'briefRepresentation': 'false', 'max': 1000})
+        users = [u for u in (users or []) if not is_service_account(u)]
+        group_ids = await kc.groups()
+        names = list(group_ids)
+        member_lists = await asyncio.gather(*(kc.group_members(group_ids[n]) for n in names))
+        group_of = {}
+        for name, members in zip(names, member_lists):
+            for member in members:
+                group_of.setdefault(member['id'], []).append(name)
+
+        # Sperr-Status nur fuer aktive Konten, hoechstens 8 Abfragen gleichzeitig.
+        limit = asyncio.Semaphore(8)
+
+        async def locked(uid):
+            async with limit:
+                return await kc.is_locked(uid)
+
+        active = [u['id'] for u in users if u.get('enabled', False)]
+        locks = dict(zip(active, await asyncio.gather(*(locked(uid) for uid in active))))
+
+    logins = last_logins([u['id'] for u in users])
+    result = []
+    for u in users:
+        uid = u['id']
+        pending = [a for a in SETUP_ACTIONS if a in (u.get('requiredActions') or [])]
+        enabled = u.get('enabled', False)
+        if not enabled:
+            status = 'deaktiviert'
+        elif locks.get(uid):
+            status = 'gesperrt'
+        elif pending:
+            status = 'einrichtung_offen'
+        else:
+            status = 'aktiv'
+        groups = group_of.get(uid, [])
+        login = logins.get(uid)
+        result.append({
+            'id': uid, 'username': u.get('username', ''),
+            'firstName': u.get('firstName', ''), 'lastName': u.get('lastName', ''),
+            'email': u.get('email', ''), 'enabled': enabled,
+            'group': groups[0] if len(groups) == 1 else None,
+            'status': status, 'setup_pending': pending,
+            'last_login': login.isoformat() if login else None,
+            'is_self': uid == own_id, 'can_manage': uid != own_id,
+        })
+    return result
 
 
 @router.post('/users', status_code=201)
