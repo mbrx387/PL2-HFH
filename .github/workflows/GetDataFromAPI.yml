@@ -135,7 +135,7 @@ jobs:
         run: echo "::notice::${{ matrix.stage }} noch nicht eingerichtet (PUBLIC_HOST_PROD leer) - uebersprungen."
       - name: Download db/temp handoff / db/temp-Uebergabe laden
         if: ${{ matrix.enabled }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: pflegestellen-db-temp-${{ github.run_id }}-${{ github.run_attempt }}
           path: db/temp
