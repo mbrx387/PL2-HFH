@@ -120,7 +120,7 @@ async def list_users(request: Request):
         names = list(group_ids)
         member_lists = await asyncio.gather(*(kc.group_members(group_ids[n]) for n in names))
         group_of = {}
-        for name, members in zip(names, member_lists):
+        for name, members in zip(names, member_lists, strict=True):
             for member in members:
                 group_of.setdefault(member['id'], []).append(name)
 
@@ -132,7 +132,8 @@ async def list_users(request: Request):
                 return await kc.is_locked(uid)
 
         active = [u['id'] for u in users if u.get('enabled', False)]
-        locks = dict(zip(active, await asyncio.gather(*(locked(uid) for uid in active))))
+        flags = await asyncio.gather(*(locked(uid) for uid in active))
+        locks = dict(zip(active, flags, strict=True))
 
     logins = last_logins([u['id'] for u in users])
     result = []
