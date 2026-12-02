@@ -9,7 +9,7 @@ from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.auth import require_permission
 from app.config import get_settings
@@ -54,6 +54,27 @@ class CreateUser(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     # Das temporaere Passwort wird ausschliesslich serverseitig erzeugt.
     group: str
+    firstName: str | None = Field(default=None, max_length=100)
+    lastName: str | None = Field(default=None, max_length=100)
+
+
+class ProfileUpdate(BaseModel):
+    # Nur diese Felder duerfen geaendert werden; alles andere wird mit 422 abgelehnt.
+    model_config = ConfigDict(extra='forbid')
+    firstName: str | None = Field(default=None, max_length=100)
+    lastName: str | None = Field(default=None, max_length=100)
+    email: str | None = Field(default=None, min_length=3, max_length=254)
+
+    @model_validator(mode='after')
+    def at_least_one(self):
+        if not self.model_fields_set:
+            raise ValueError('Mindestens ein Feld angeben')
+        return self
+
+
+class DeleteUser(BaseModel):
+    confirm_username: str = Field(min_length=1, max_length=100)
+
 
 class EnabledUpdate(BaseModel):
     enabled: bool
@@ -95,6 +116,10 @@ async def ensure_not_last_admin(kc, uid):
     active = [m['id'] for m in await kc.group_members(admin_id) if m.get('enabled')]
     if active == [uid]:
         raise HTTPException(409, 'Der letzte aktive Admin kann nicht entfernt werden')
+
+
+def valid_email(email):
+    return '@' in email and not email.startswith('@') and not email.endswith('@')
 
 
 def check_csrf(request: Request):
@@ -188,34 +213,26 @@ async def create_user(payload: CreateUser, request: Request):
     check_csrf(request)
     if payload.group not in GROUPS:
         raise HTTPException(422, 'Ungueltige Zugriffsgruppe')
-    if '@' not in payload.email or payload.email.startswith('@') or payload.email.endswith('@'):
+    if not valid_email(payload.email):
         raise HTTPException(422, 'Ungueltige E-Mail-Adresse')
     if payload.username.casefold().startswith('service-account-'):
         raise HTTPException(422, 'Reservierter Benutzername')
     password = generate_password(payload.username, payload.email)
+    body = {
+        'username': payload.username,
+        'email': str(payload.email),
+        'enabled': False,
+        'emailVerified': False,
+        'requiredActions': ['UPDATE_PASSWORD', 'CONFIGURE_TOTP'],
+        'credentials': [{'type': 'password', 'value': password, 'temporary': True}],
+    }
+    if payload.firstName:
+        body['firstName'] = payload.firstName
+    if payload.lastName:
+        body['lastName'] = payload.lastName
     async with KeycloakAdmin() as kc:
         await kc.groups()  # Fail-fast bei falscher Realm-Konfiguration
-        await kc.request(
-            'POST',
-            'users',
-            json={
-                'username': payload.username,
-                'email': str(payload.email),
-                'enabled': False, 
-                'emailVerified': False, 
-                'requiredActions': [
-                    'UPDATE_PASSWORD', 
-                    'CONFIGURE_TOTP'
-                ],
-            'credentials': [
-                {
-                    'type': 'password', 
-                    'value': password,
-                    'temporary': True
-                }
-            ]
-          }
-        )
+        await kc.request('POST', 'users', json=body)
         matches = await kc.request(
             'GET',
             'users', 
@@ -229,6 +246,8 @@ async def create_user(payload: CreateUser, request: Request):
         if len(matches) != 1:
             raise HTTPException(502, 'Benutzer erstellt, Gruppenzuweisung muss manuell geprueft werden')
         uid = matches[0]['id']
+        # Keycloak speichert Benutzernamen klein: den gespeicherten Namen zurueckgeben.
+        username = matches[0].get('username') or payload.username
         try:
             await kc.set_group(uid, payload.group)
             await kc.request('PUT', f'users/{uid}', json={'enabled': True})
@@ -236,8 +255,54 @@ async def create_user(payload: CreateUser, request: Request):
             # Keine stillschweigend nutzbaren Konten ohne zugewiesene Gruppe.
             await kc.request('PUT', f'users/{uid}', json={'enabled': False})
             raise
-    audit(request, 'create_user', uid, payload.username)
-    return password_response(uid, password, status_code=201, username=payload.username)
+    audit(request, 'create_user', uid, username)
+    return password_response(uid, password, status_code=201, username=username)
+
+
+@router.patch('/users/{uid}')
+async def update_profile(uid: str, payload: ProfileUpdate, request: Request):
+    check_csrf(request)
+    uid = validate_uid(uid)
+    changes = {k: getattr(payload, k) for k in payload.model_fields_set}
+    if changes.get('email') is not None and not valid_email(changes['email']):
+        raise HTTPException(422, 'Ungueltige E-Mail-Adresse')
+    async with KeycloakAdmin() as kc:
+        target = await target_user(kc, uid, request)
+        try:
+            await kc.request('PUT', f'users/{uid}', json=changes)
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                raise HTTPException(409, 'E-Mail bereits vergeben') from exc
+            raise
+    audit(request, 'update_profile', uid, target.get('username'), ', '.join(sorted(changes)))
+    return {'id': uid, **changes}
+
+
+@router.post('/users/{uid}/unlock')
+async def unlock_user(uid: str, request: Request):
+    check_csrf(request)
+    uid = validate_uid(uid)
+    async with KeycloakAdmin() as kc:
+        target = await target_user(kc, uid, request)
+        await kc.unlock(uid)
+    audit(request, 'unlock_user', uid, target.get('username'))
+    return {'id': uid}
+
+
+@router.delete('/users/{uid}')
+async def delete_user(uid: str, payload: DeleteUser, request: Request):
+    check_csrf(request)
+    uid = validate_uid(uid)
+    async with KeycloakAdmin() as kc:
+        target = await target_user(kc, uid, request)
+        username = target.get('username') or ''
+        if payload.confirm_username.casefold() != username.casefold():
+            raise HTTPException(422, 'Benutzername stimmt nicht ueberein')
+        await ensure_not_last_admin(kc, uid)
+        await kc.request('DELETE', f'users/{uid}')
+        revoke_access(uid)
+    audit(request, 'delete_user', uid, username)
+    return {'id': uid}
 
 
 @router.put('/users/{uid}/enabled')
