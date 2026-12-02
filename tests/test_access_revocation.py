@@ -142,3 +142,57 @@ def test_admin_actions_revoke_target(make_app, monkeypatch):
             response = client.request(method, url, json=body, headers=headers)
             assert response.status_code == 200, (url, response.text)
             assert access_revoked_since(uid, before), url
+            assert not access_revoked_since("actor", before), url
+
+
+def test_revocation_survives_failing_keycloak_logout(make_app, monkeypatch):
+    app = make_app(
+        **ENV, KEYCLOAK_ADMIN_ENABLED="true", KEYCLOAK_ADMIN_CLIENT_SECRET="admin-test"
+    )
+    _login_stub(monkeypatch, roles=("admin",), sid="session")
+    from fastapi import HTTPException
+
+    from app.routers import admin
+    from app.user_admin_models import access_revoked_since
+
+    monkeypatch.setattr(admin, "verify_admin_account", AsyncMock(return_value=True))
+
+    class FakeKC:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def request(self, method, path, **kwargs):
+            if method == "POST" and path.endswith("/logout"):
+                raise HTTPException(502, "Keycloak nicht erreichbar")
+            if method == "GET" and path.endswith("/credentials"):
+                return []
+            if method == "GET":
+                return {"username": "student", "email": "s@example.test", "enabled": True}
+            return None
+
+        async def user_groups(self, uid):
+            return [{"name": "Lesend"}]
+
+        async def set_group(self, uid, group):
+            return None
+
+    monkeypatch.setattr(admin, "KeycloakAdmin", FakeKC)
+    uid = "12345678-1234-1234-1234-123456789abc"
+    with TestClient(app) as client:
+        client.get("/auth/callback", follow_redirects=False)
+        token = re.search(r'data-admin-csrf="([^"]*)"', client.get("/").text).group(1)
+        headers = {"X-CSRF-Token": token}
+        actions = [
+            ("PUT", f"/api/admin/users/{uid}/enabled", {"enabled": False}),
+            ("PUT", f"/api/admin/users/{uid}/group", {"group": "Lesend"}),
+            ("POST", f"/api/admin/users/{uid}/logout", None),
+            ("POST", f"/api/admin/users/{uid}/reset-otp", None),
+        ]
+        for method, url, body in actions:
+            before = datetime.now(UTC)
+            response = client.request(method, url, json=body, headers=headers)
+            assert response.status_code >= 500, (url, response.status_code)
+            assert access_revoked_since(uid, before), url

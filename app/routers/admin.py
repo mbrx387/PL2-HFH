@@ -210,9 +210,10 @@ async def update_enabled(uid: str, payload: EnabledUpdate, request: Request):
                     'Admin-Konten nur in der Keycloak-Konsole deaktivieren (Schutz vor letztem Admin)'
                 )
         await kc.request('PUT', f'users/{uid}', json={'enabled': payload.enabled})
+        # Widerruf sofort nach der Aenderung, auch falls das Logout unten scheitert.
+        revoke_access(uid)
         if not payload.enabled:
             await kc.request('POST', f'users/{uid}/logout')
-    revoke_access(uid)
     audit(request, 'enable_user' if payload.enabled else 'disable_user', uid)
     return {'id': uid, 'enabled': payload.enabled}
 
@@ -233,8 +234,8 @@ async def update_group(uid: str, payload: GroupUpdate, request: Request):
         if any(g.get('name') == 'Admins' for g in current) and payload.group != 'Admins':
             raise HTTPException(409, 'Admin-Konten nur in der Keycloak-Konsole herabstufen')
         await kc.set_group(uid, payload.group)
+        revoke_access(uid)
         await kc.request('POST', f'users/{uid}/logout')
-    revoke_access(uid)
     audit(request, 'set_group_' + payload.group if payload.group is not None else 'remove_group', uid)
     return {'id': uid, 'group': payload.group}
 
@@ -246,8 +247,8 @@ async def logout_user(uid: str, request: Request):
         # ANFANG NEU ISSUE #60
         await managed_user(kc, uid)
         # ENDE NEU ISSUE #60
+        revoke_access(uid)
         await kc.request('POST', f'users/{uid}/logout')
-    revoke_access(uid)
     audit(request, 'logout_user', uid)
     return {'id': uid}
 
@@ -265,8 +266,8 @@ async def reset_otp(uid: str, request: Request):
             if credential.get('type') == 'otp':
                 from urllib.parse import quote
                 await kc.request('DELETE', f'users/{uid}/credentials/{quote(credential["id"], safe="")}')
+        revoke_access(uid)
         await kc.request('POST', f'users/{uid}/logout')
-    revoke_access(uid)
     audit(request, 'reset_otp', uid)
     return {'id': uid}
 
