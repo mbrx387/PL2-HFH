@@ -6,14 +6,14 @@ import re
 import secrets
 from urllib.parse import quote, urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.auth import require_permission
 from app.config import get_settings
 from app.keycloak_admin import GROUPS, KeycloakAdmin
-from app.user_admin_models import revoke_access
+from app.user_admin_models import read_audit, revoke_access, write_audit
 
 logger = logging.getLogger(__name__)
 
@@ -96,9 +96,13 @@ def check_csrf(request: Request):
             raise HTTPException(403, 'Ungueltiger Origin')
 
 
-def audit(request, action, uid):
-    actor = (request.session.get('user') or {}).get('sub', 'unknown')
-    logger.info('issue60_audit actor=%s action=%s target=%s', actor, action, uid)
+def audit(request, action, uid, username, detail=''):
+    write_audit(request.session.get('user') or {}, action, uid, username or '', detail)
+
+
+@router.get('/audit')
+async def list_audit(limit: int = Query(50, ge=1, le=100), before: int | None = None):
+    return read_audit(limit, before)
 
 
 @router.get('/users')
@@ -179,7 +183,7 @@ async def create_user(payload: CreateUser, request: Request):
             # Keine stillschweigend nutzbaren Konten ohne zugewiesene Gruppe.
             await kc.request('PUT', f'users/{uid}', json={'enabled': False})
             raise
-    audit(request, 'create_user', uid)
+    audit(request, 'create_user', uid, payload.username)
     return password_response(uid, password, status_code=201, username=payload.username)
 
 
@@ -192,7 +196,7 @@ async def update_enabled(uid: str, payload: EnabledUpdate, request: Request):
             409,
             'Eigenes Konto kann nicht deaktiviert werden')
     async with KeycloakAdmin() as kc:
-        await managed_user(kc, uid)
+        target = await managed_user(kc, uid)
         if not payload.enabled:
             groups = await kc.user_groups(uid)
             if any(g.get('name') == 'Admins' for g in groups):
@@ -205,7 +209,7 @@ async def update_enabled(uid: str, payload: EnabledUpdate, request: Request):
         revoke_access(uid)
         if not payload.enabled:
             await kc.request('POST', f'users/{uid}/logout')
-    audit(request, 'enable_user' if payload.enabled else 'disable_user', uid)
+    audit(request, 'enable_user' if payload.enabled else 'disable_user', uid, target.get('username'))
     return {'id': uid, 'enabled': payload.enabled}
 
 
@@ -218,14 +222,16 @@ async def update_group(uid: str, payload: GroupUpdate, request: Request):
     if uid == (request.session.get('user') or {}).get('sub'):
         raise HTTPException(409, 'Eigene Gruppe kann nicht geaendert werden')
     async with KeycloakAdmin() as kc:
-        await managed_user(kc, uid)
+        target = await managed_user(kc, uid)
         current = await kc.user_groups(uid)
         if any(g.get('name') == 'Admins' for g in current) and payload.group != 'Admins':
             raise HTTPException(409, 'Admin-Konten nur in der Keycloak-Konsole herabstufen')
+        old_groups = [g['name'] for g in current if g.get('name') in GROUPS]
         await kc.set_group(uid, payload.group)
         revoke_access(uid)
         await kc.request('POST', f'users/{uid}/logout')
-    audit(request, 'set_group_' + payload.group if payload.group is not None else 'remove_group', uid)
+    detail = f"{', '.join(old_groups) or '\u2013'} \u2192 {payload.group or '\u2013'}"
+    audit(request, 'update_group', uid, target.get('username'), detail)
     return {'id': uid, 'group': payload.group}
 
 @router.post('/users/{uid}/logout')
@@ -233,10 +239,10 @@ async def logout_user(uid: str, request: Request):
     check_csrf(request)
     uid = validate_uid(uid)
     async with KeycloakAdmin() as kc:
-        await managed_user(kc, uid)
+        target = await managed_user(kc, uid)
         revoke_access(uid)
         await kc.request('POST', f'users/{uid}/logout')
-    audit(request, 'logout_user', uid)
+    audit(request, 'logout_user', uid, target.get('username'))
     return {'id': uid}
 
 @router.post('/users/{uid}/reset-otp')
@@ -253,7 +259,7 @@ async def reset_otp(uid: str, request: Request):
                 await kc.request('DELETE', f'users/{uid}/credentials/{quote(credential["id"], safe="")}')
         revoke_access(uid)
         await kc.request('POST', f'users/{uid}/logout')
-    audit(request, 'reset_otp', uid)
+    audit(request, 'reset_otp', uid, user.get('username'))
     return {'id': uid}
 
 def generate_password(username: str, email: str) -> str:
@@ -298,7 +304,6 @@ async def reset_password(uid: str, request: Request):
         # Altes Passwort ist ungueltig: Zugriff sofort widerrufen, auch wenn
         # das Beenden der Keycloak-Sitzung unten scheitern sollte.
         revoke_access(uid)
-        audit(request, 'reset_password', uid)
         warning = None
         try:
             await kc.request('POST', f'users/{uid}/logout')
@@ -306,8 +311,9 @@ async def reset_password(uid: str, request: Request):
             # Passwort ist bereits geaendert und der Zugriff widerrufen: das Passwort
             # muss trotzdem ausgeliefert werden, sonst waere das Konto unbenutzbar.
             # Kein Klartext im Log.
-            audit(request, 'reset_password_logout_failed', uid)
             warning = 'Sitzungen konnten nicht beendet werden'
+    audit(request, 'reset_password', uid, user.get('username'),
+          'Sitzungen nicht beendet' if warning else '')
     if warning:
         return password_response(uid, password, warning=warning)
     return password_response(uid, password)
