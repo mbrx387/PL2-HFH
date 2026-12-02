@@ -958,7 +958,6 @@ async function loadUsers() {
         });
          actions.appendChild(groupSelect);
        actions.appendChild(saveGroupButton);
-      // ANFANG GEÄNDERT ISSUE #53
       for (const [endpoint, label] of [
         ["logout", "Sitzungen beenden"],
         ["reset-otp", "OTP zurücksetzen"],
@@ -986,7 +985,6 @@ async function loadUsers() {
         });
         actions.appendChild(action);
       }
-      // ENDE GEÄNDERT ISSUE #53
     
       actions.appendChild(button);
       row.appendChild(actions);
@@ -1001,16 +999,18 @@ async function loadUsers() {
   }
 }
 
-// ANFANG NEU ISSUE #53
 function showTemporaryPassword(result) {
   const dialog = $("temporary-password-dialog");
   const field = $("temporary-password-value");
   if (!result?.temporary_password) throw new Error("Kein Startpasswort erhalten. Konto prüfen.");
   field.value = result.temporary_password;
+  // Hinweis z. B. wenn das Beenden der Sitzungen fehlgeschlagen ist.
+  const warning = $("temporary-password-warning");
+  warning.textContent = result.warning || "";
+  warning.hidden = !result.warning;
   dialog.showModal();
   field.select();
 }
-// ENDE NEU ISSUE #53
 
 // Formular sendet Daten an FastAPI; Keycloak wird nicht im Browser angesprochen.
 async function createUser(event) {
@@ -1021,25 +1021,19 @@ async function createUser(event) {
   button.disabled = true;
 
   try {
-   // ANFANG GEÄNDERT ISSUE #53
     const result = await api("/api/admin/users", {
-    // ENDE GEÄNDERT ISSUE #53
       method: "POST",
       // CSRF-Schutz
       headers: { "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
       body: JSON.stringify({
         username: $("user-username").value.trim(),
         email: $("user-email").value.trim(),
-        // ANFANG GEÄNDERT ISSUE #53
         // Startpasswort wird vom Server erzeugt.
-        // ENDE GEÄNDERT ISSUE #53
         group: $("user-group").value,
       }),
     });
     form.reset();
-     // ANFANG NEU ISSUE #53
     showTemporaryPassword(result);
-    // ENDE NEU ISSUE #53
     setMessage(message, "Benutzer erfolgreich angelegt.", "success");
     await loadUsers();
   } catch (error) {
@@ -1056,11 +1050,11 @@ async function createUser(event) {
 function bindEvents() {
  // Admin-Funktionen nur binden, wenn der Bereich vorhanden ist.
   if (canManageUsers) {
-    // ANFANG NEU ISSUE #53
     $("temporary-password-dialog").addEventListener("close", () => {
       $("temporary-password-value").value = "";
+      $("temporary-password-warning").textContent = "";
+      $("temporary-password-warning").hidden = true;
     });
-    // ENDE NEU ISSUE #53
     const userForm = $("user-create-form");
     const usersRefresh = $("users-refresh");
     if (userForm) userForm.addEventListener("submit", createUser);

@@ -17,9 +17,9 @@ from app.config import get_settings, is_placeholder
 from app.database import engine
 from app.mail_models import ensure_mail_history_table
 from app.maintenance import ensure_manual_maintenance_columns
-from app.user_admin_models import ensure_user_admin_tables
 from app.routers import admin, centers, mail
 from app.security import SecurityHeadersMiddleware
+from app.user_admin_models import ensure_user_admin_tables
 
 settings = get_settings()
 
@@ -43,14 +43,12 @@ async def lifespan(app: FastAPI):
             "setzen (NICHT fuer den Produktivbetrieb)."
         )
 
-     # ANFANG NEU ISSUE #60
     if settings.keycloak_admin_enabled and (
         not settings.auth_enabled
         or is_placeholder(settings.keycloak_admin_client_id)
         or is_placeholder(settings.keycloak_admin_client_secret)
     ):
         raise RuntimeError("KEYCLOAK_ADMIN_ENABLED erfordert OIDC und Admin-Client-Zugangsdaten")
-    # ENDE NEU ISSUE #60
     if settings.is_production and settings.secret_key_is_weak:
         raise RuntimeError(
             "SECRET_KEY ist ein Platzhalter oder kuerzer als 32 Zeichen - das darf im "
@@ -130,10 +128,8 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(centers.router)
 app.include_router(mail.router)
-# ANFANG NEU ISSUE #60
 if settings.auth_enabled and settings.keycloak_admin_enabled:
     app.include_router(admin.router)
-# ENDE NEU ISSUE #60
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
@@ -168,11 +164,9 @@ def index(request: Request):
     # Nur fuer die Anzeige (Menuepunkt "Datenpflege" ein-/ausblenden); die
     # eigentliche Pruefung passiert serverseitig in require_permission().
     can_edit = has_permission(user, "write_centers") if settings.auth_enabled else True
-    # ANFANG GEÄNDERT ISSUE #60
     can_manage_users = (
         settings.auth_enabled and settings.keycloak_admin_enabled and has_permission(user, "manage_users")
     )
-    # ENDE GEÄNDERT ISSUE #60
     # CSRF-Token pro Sitzung, nur fuer Admin-Formulare
     import secrets
     if can_manage_users and 'admin_csrf' not in request.session:
