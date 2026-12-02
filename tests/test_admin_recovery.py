@@ -40,7 +40,7 @@ def test_admin_switch(make_app, monkeypatch, enabled):
     ("reader", True, "Lesend", 403),
     ("editor", True, "Lesend", 403),
     ("admin", False, "Lesend", 403),
-    ("admin", True, "Admins", 409),
+    ("admin", True, "Admins", 200),
 ])
 def test_password_reset(make_app, monkeypatch, role, csrf, group, expected):
     app = make_app(

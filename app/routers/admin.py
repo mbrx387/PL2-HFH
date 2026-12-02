@@ -73,13 +73,28 @@ def is_service_account(user):
     ).casefold().startswith('service-account-')
 
 
-async def managed_user(kc, uid):
+async def target_user(kc, uid, request):
+    """Ziel einer Verwaltungsaktion: nicht das eigene Konto, kein technisches Konto."""
+    if uid == (request.session.get('user') or {}).get('sub'):
+        raise HTTPException(409, 'Eigenes Konto ueber Mein Konto verwalten')
     user = await kc.request('GET', f'users/{uid}')
     if not user:
         raise HTTPException(404, 'Benutzer nicht gefunden')
     if is_service_account(user):
         raise HTTPException(403, 'Technische Konten sind geschuetzt')
     return user
+
+
+async def ensure_not_last_admin(kc, uid):
+    """Verhindert, dass das einzige aktive Mitglied der Gruppe Admins entfernt wird."""
+    if not any(g.get('name') == 'Admins' for g in await kc.user_groups(uid)):
+        return
+    admin_id = (await kc.groups()).get('Admins')
+    if not admin_id:
+        return
+    active = [m['id'] for m in await kc.group_members(admin_id) if m.get('enabled')]
+    if active == [uid]:
+        raise HTTPException(409, 'Der letzte aktive Admin kann nicht entfernt werden')
 
 
 def check_csrf(request: Request):
@@ -229,25 +244,16 @@ async def create_user(payload: CreateUser, request: Request):
 async def update_enabled(uid: str, payload: EnabledUpdate, request: Request):
     check_csrf(request)
     uid = validate_uid(uid)
-    if not payload.enabled and uid == (request.session.get('user') or {}).get('sub'):
-        raise HTTPException(
-            409,
-            'Eigenes Konto kann nicht deaktiviert werden')
     async with KeycloakAdmin() as kc:
-        target = await managed_user(kc, uid)
+        target = await target_user(kc, uid, request)
         if not payload.enabled:
-            groups = await kc.user_groups(uid)
-            if any(g.get('name') == 'Admins' for g in groups):
-                raise HTTPException(
-                    409, 
-                    'Admin-Konten nur in der Keycloak-Konsole deaktivieren (Schutz vor letztem Admin)'
-                )
+            await ensure_not_last_admin(kc, uid)
         await kc.request('PUT', f'users/{uid}', json={'enabled': payload.enabled})
-        # Widerruf sofort nach der Aenderung, auch falls das Logout unten scheitert.
+        # Widerruf und Protokoll sofort nach der Aenderung, auch falls das Logout unten scheitert.
         revoke_access(uid)
+        audit(request, 'enable_user' if payload.enabled else 'disable_user', uid, target.get('username'))
         if not payload.enabled:
             await kc.request('POST', f'users/{uid}/logout')
-    audit(request, 'enable_user' if payload.enabled else 'disable_user', uid, target.get('username'))
     return {'id': uid, 'enabled': payload.enabled}
 
 
@@ -257,19 +263,17 @@ async def update_group(uid: str, payload: GroupUpdate, request: Request):
     uid = validate_uid(uid)
     if payload.group is not None and payload.group not in GROUPS:
         raise HTTPException(422, 'Ungueltige Zugriffsgruppe')
-    if uid == (request.session.get('user') or {}).get('sub'):
-        raise HTTPException(409, 'Eigene Gruppe kann nicht geaendert werden')
     async with KeycloakAdmin() as kc:
-        target = await managed_user(kc, uid)
+        target = await target_user(kc, uid, request)
         current = await kc.user_groups(uid)
-        if any(g.get('name') == 'Admins' for g in current) and payload.group != 'Admins':
-            raise HTTPException(409, 'Admin-Konten nur in der Keycloak-Konsole herabstufen')
+        if payload.group != 'Admins':
+            await ensure_not_last_admin(kc, uid)
         old_groups = [g['name'] for g in current if g.get('name') in GROUPS]
         await kc.set_group(uid, payload.group)
         revoke_access(uid)
+        detail = f"{', '.join(old_groups) or '\u2013'} \u2192 {payload.group or '\u2013'}"
+        audit(request, 'update_group', uid, target.get('username'), detail)
         await kc.request('POST', f'users/{uid}/logout')
-    detail = f"{', '.join(old_groups) or '\u2013'} \u2192 {payload.group or '\u2013'}"
-    audit(request, 'update_group', uid, target.get('username'), detail)
     return {'id': uid, 'group': payload.group}
 
 @router.post('/users/{uid}/logout')
@@ -277,7 +281,7 @@ async def logout_user(uid: str, request: Request):
     check_csrf(request)
     uid = validate_uid(uid)
     async with KeycloakAdmin() as kc:
-        target = await managed_user(kc, uid)
+        target = await target_user(kc, uid, request)
         revoke_access(uid)
         await kc.request('POST', f'users/{uid}/logout')
     audit(request, 'logout_user', uid, target.get('username'))
@@ -288,7 +292,7 @@ async def reset_otp(uid: str, request: Request):
     check_csrf(request)
     uid = validate_uid(uid)
     async with KeycloakAdmin() as kc:
-        user = await recovery_target(kc, uid, request)
+        user = await target_user(kc, uid, request)
         actions = list(set(user.get('requiredActions') or []) | {'CONFIGURE_TOTP'})
         await kc.request('PUT', f'users/{uid}', json={'requiredActions': actions})
         for credential in await kc.request('GET', f'users/{uid}/credentials'):
@@ -296,8 +300,8 @@ async def reset_otp(uid: str, request: Request):
                 from urllib.parse import quote
                 await kc.request('DELETE', f'users/{uid}/credentials/{quote(credential["id"], safe="")}')
         revoke_access(uid)
+        audit(request, 'reset_otp', uid, user.get('username'))
         await kc.request('POST', f'users/{uid}/logout')
-    audit(request, 'reset_otp', uid, user.get('username'))
     return {'id': uid}
 
 def generate_password(username: str, email: str) -> str:
@@ -317,24 +321,12 @@ def password_response(uid: str, password: str, status_code: int = 200, **extra):
     )
 
 
-async def recovery_target(kc, uid, request):
-    if uid == (request.session.get('user') or {}).get('sub'):
-        raise HTTPException(409, 'Eigenes Konto nur ueber Keycloak verwalten')
-    user = await managed_user(kc, uid)
-    groups = {g.get('name') for g in await kc.user_groups(uid)}
-    if 'Admins' in groups or not groups.intersection(GROUPS):
-        raise HTTPException(409, 'Admin- und gruppenlose Konten nur in der Keycloak-Konsole verwalten')
-    if not user.get('enabled'):
-        raise HTTPException(409, 'Konto ist deaktiviert')
-    return user
-
-
 @router.post('/users/{uid}/reset-password')
 async def reset_password(uid: str, request: Request):
     check_csrf(request)
     uid = validate_uid(uid)
     async with KeycloakAdmin() as kc:
-        user = await recovery_target(kc, uid, request)
+        user = await target_user(kc, uid, request)
         password = generate_password(user.get('username') or '', user.get('email') or '')
         await kc.request('PUT', f'users/{uid}/reset-password', json={
             'type': 'password', 'value': password, 'temporary': True,
