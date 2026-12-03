@@ -19,3 +19,10 @@ SCRIPTS = sorted(p for pattern in PATTERNS for p in ROOT.glob(pattern))
 def test_script_starts_with_shebang(script):
     name = script.relative_to(ROOT)
     assert script.read_bytes().startswith(b"#!"), f"{name}: Shebang muss in Zeile 1 stehen"
+
+
+def test_configure_gives_admin_client_the_admin_api_scope():
+    # Keycloak ab 26.8.2: ohne kc-admin-api lehnt die Admin-API das Token mit 401 ab.
+    script = (ROOT / "keycloak" / "configure.sh").read_text(encoding="utf-8")
+    assert "kc-admin-api" in script
+    assert 'clients/$ADMIN_CID/default-client-scopes/' in script
