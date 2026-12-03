@@ -257,10 +257,18 @@ Die Benutzerverwaltung (Menüpunkt „Benutzer“, nur für Admins) ist ab Werk 
 Sie nutzt den Keycloak-Service-Account `pflege-finder-admin`. Einschalten, erst
 auf INT, dann auf PROD (Server `/opt/pl2-hfh`, User `deploy`):
 
-1. Das Secret des Clients `pflege-finder-admin` in der `.env` eintragen:
-   `KEYCLOAK_ADMIN_CLIENT_SECRET=<Secret>` (Keycloak-Admin-Konsole, Client
-   `pflege-finder-admin`, Tab *Credentials*). Die Admin-Konsole ist nur per
-   SSH-Tunnel erreichbar (siehe Phase 3).
+1. Client anlegen bzw. aktualisieren: `./keycloak/configure.sh` (fragt das
+   Admin-Passwort ab). Ein bestehender Realm kennt den Client
+   `pflege-finder-admin` sonst nicht – `realm-export.json` wird nur beim
+   allerersten Start importiert. Das Skript setzt Rollen, Scope-Mappings und
+   den Client-Scope `kc-admin-api`; ohne diesen lehnt Keycloak ab 26.8.2 jede
+   Admin-Anfrage mit 401 ab (App zeigt „Service-Account-Berechtigungen fehlen“).
+   Danach das Secret auslesen und in der `.env` eintragen
+   (`KEYCLOAK_ADMIN_CLIENT_SECRET=<Secret>`):
+   ```bash
+   CID=$(docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get clients -r hfh-pflege -q clientId=pflege-finder-admin --fields id --format csv --noquotes)
+   docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get clients/$CID/client-secret -r hfh-pflege
+   ```
 2. Rechte des Service-Accounts prüfen. Zuerst im Container anmelden (ohne `-T`,
    damit die Passwortabfrage klappt; nötig nach jedem Neustart, sonst meldet
    `kcadm.sh` „No server specified“, siehe `keycloak/README.md`):
