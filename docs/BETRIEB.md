@@ -186,7 +186,7 @@ Werte von INT übernehmen. Die Werte trägst nur du ein.
 | `KC_HOSTNAME` | `https://v2202610444932546348.hotsrv.de/idp` |
 | `OIDC_ISSUER` | `https://v2202610444932546348.hotsrv.de/idp/realms/hfh-pflege` |
 | `SECRET_KEY`, `APP_DB_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD` | neu |
-| `OIDC_CLIENT_SECRET` | nach dem Realm-Import aus Keycloak (README, Abschnitt 8) |
+| `OIDC_CLIENT_SECRET` | nach dem Realm-Import aus Keycloak ([Server-Inbetriebnahme](#server-inbetriebnahme)) |
 | `KEYCLOAK_ADMIN_CLIENT_SECRET` | Secret des Clients `pflege-finder-admin` (Benutzerverwaltung; fehlt es, warnt der Deploy) |
 | `MONITORING_SUBDOMAINS` | nicht setzen (nur INT: `true`) |
 
@@ -204,10 +204,9 @@ Werte von INT übernehmen. Die Werte trägst nur du ein.
    # Leere Datei, sonst legt Docker an ihrer Stelle einen Ordner an.
    touch nginx/htpasswd.monitoring && chmod 644 nginx/htpasswd.monitoring
    ```
-2. **certbot** wie in [`nginx/README.md`](../nginx/README.md), Abschnitt 7
-   („Einrichtung auf einem neuen Server“), mit `--cert-name v2202610444932546348.hotsrv.de`.
+2. **certbot** wie in [NGINX.md](NGINX.md#einrichtung-auf-einem-neuen-server), mit `--cert-name v2202610444932546348.hotsrv.de`.
    Danach `certbot renew --dry-run`.
-3. **Keycloak:** Inbetriebnahme wie im README, Abschnitt 8. Redirect-URIs und
+3. **Keycloak:** Inbetriebnahme wie unter [Server-Inbetriebnahme](#server-inbetriebnahme). Redirect-URIs und
    Web-Origins des Clients `pflege-finder` auf `https://v2202610444932546348.hotsrv.de`.
    Master-Realm mit persönlichen Admins und OTP.
 4. **Datenumzug (einmalig, nur `pflegedb`):** Die Anwendungsdaten kommen
@@ -251,6 +250,81 @@ Werte von INT übernehmen. Die Werte trägst nur du ein.
 
 ---
 
+## Server-Inbetriebnahme
+
+Es gibt zwei Server: **INT** (`projekthfh.tech`, bekommt jeden PR) und
+**PROD** (HFH-Server `v2202610444932546348.hotsrv.de`, bekommt nur Merges nach `main`, erst nachdem INT mit
+demselben Commit grün ist). Ablauf, Namen der Secrets und die Einrichtung des
+HFH-Servers: Phasen 1–3 oben. Die Schritte unten gelten
+für **beide** Server, jeweils mit eigener `.env`.
+
+Deploys laufen automatisch per GitHub Actions (`.github/workflows/deploy.yml`).
+Einmalig auf dem Server nötig, weil das Keycloak-Client-Secret erst nach dem
+Realm-Import existiert:
+
+1. **`.env` anlegen** unter `/opt/pl2-hfh/.env` (Vorlage: `.env.example`),
+   alle Werte außer `OIDC_CLIENT_SECRET` setzen. TLS-Zertifikat per certbot
+   ausstellen und nach `nginx/certs/fullchain.pem` und `privkey.pem` legen
+   (Schritt für Schritt: [NGINX.md](NGINX.md#einrichtung-auf-einem-neuen-server)).
+2. **Keycloak starten:** `docker compose --profile sso up -d keycloak-db keycloak`
+3. **Admin-Konsole per SSH-Tunnel** öffnen (öffentlich gesperrt):
+   `ssh -L 8080:localhost:8080 <user>@<server>`, dann
+   `http://localhost:8080/idp/admin/` (Benutzer `admin`).
+4. **Einmalig: Login der Konsole auf den Tunnel umbiegen** – sonst leitet
+   Keycloak den Admin-Login auf die öffentliche Domain um:
+   ```bash
+   docker compose exec -it keycloak /opt/keycloak/bin/kcadm.sh config credentials \
+     --server http://localhost:8080/idp --realm master --user admin
+   docker compose exec keycloak /opt/keycloak/bin/kcadm.sh update realms/master \
+     -s 'attributes.frontendUrl=http://localhost:8080/idp'
+   ```
+5. **Client prüfen und Secret holen:** Realm `hfh-pflege` → Clients →
+   `pflege-finder`
+   - Settings: *Valid redirect URIs* `<APP_PUBLIC_URL>/auth/callback`,
+     *Valid post logout redirect URIs* `<APP_PUBLIC_URL>/`
+   - Credentials: *Client secret* kopieren und in `.env` als
+     `OIDC_CLIENT_SECRET` eintragen.
+6. **Benutzer und Rollen einrichten:** Im Realm `hfh-pflege` unter *Users* für jede
+   Person ein eigenes Konto anlegen. Unter *Credentials* ein temporäres Passwort
+   setzen und sicher über einen freigegebenen Kanal übermitteln. Danach unter
+   *Groups* → *Join group* genau einer Gruppe zuordnen: `Lesend` (Rolle
+   `reader`), `Redaktion` (`editor`) oder `Admins` (`admin`). Die Gruppen tragen
+   die Client-Rollen des Clients `pflege-finder`. Keine gemeinsamen Konten
+   verwenden; ein Demo-Konto gibt es nicht mehr. Neue Konten müssen beim ersten
+   Login einen Einmalcode (OTP-App) einrichten.
+   - `reader`: Verzeichnis lesen.
+   - `editor`: lesen, anlegen, ändern und Stellen deaktivieren.
+   - `admin`: dieselben Verzeichnisrechte wie `editor`; dazu die Benutzerverwaltung
+     in der App, sofern eingeschaltet ([unten](#benutzerverwaltung-einschalten)).
+   - Die Client-Rolle `admin` verleiht **keine** Rechte in der Keycloak-Konsole.
+     Personen, die Konten verwalten sollen, benötigen dafür eine separat und
+     gezielt freigegebene Keycloak-Berechtigung im Realm `hfh-pflege`. Den
+     globalen `master`-Admin nicht für den täglichen Betrieb verwenden.
+   - Rollenänderungen werden nach Abmelden und erneutem Anmelden wirksam.
+     Keycloaks Sitzung ist auf 30 Minuten Leerlauf bzw. höchstens acht Stunden
+     begrenzt; das App-Cookie hat eine Laufzeit von 30 Minuten und wird bei
+     Nutzung erneuert. Die App gleicht Rollen und Keycloak-Sitzungsstatus nicht
+     laufend ab (siehe [Einschränkungen](ARCHITEKTUR.md#bekannte-einschränkungen)).
+   - Konten deaktivieren: Benutzerkonto in Keycloak öffnen und *Enabled*
+     ausschalten. Passwort zurücksetzen: *Credentials* → Passwort zurücksetzen;
+     E-Mail-Reset funktioniert nur mit eingerichteter Keycloak-Mail-Konfiguration.
+7. **Deploy erneut auslösen** (Actions → „Re-run failed jobs“) oder
+   `docker compose --profile sso up -d`.
+
+Immer manuell (stehen bewusst nicht im Repository): Secrets in der `.env`,
+Client-Secret aus der Konsole übernehmen (Schritt 5), `frontendUrl` des
+`master`-Realms (Schritt 4), persönliche Admin-Konten, echte Benutzer und ihre
+Gruppen, TLS-Zertifikat, Backups.
+
+Fehlt etwas in der `.env`, bricht der Deploy-Job mit einer Meldung ab, die die
+fehlenden Variablen benennt.
+
+Welche Keycloak-Einstellungen die Realm-Datei und `keycloak/configure.sh`
+setzen und warum die Realm-Datei nur beim allerersten Start wirkt:
+[KEYCLOAK.md](KEYCLOAK.md#die-wichtigste-regel-nur-beim-allerersten-start).
+
+---
+
 ## Benutzerverwaltung einschalten
 
 Die Benutzerverwaltung (Menüpunkt „Benutzer“, nur für Admins) ist ab Werk aus.
@@ -271,7 +345,7 @@ auf INT, dann auf PROD (Server `/opt/pl2-hfh`, User `deploy`):
    ```
 2. Rechte des Service-Accounts prüfen. Zuerst im Container anmelden (ohne `-T`,
    damit die Passwortabfrage klappt; nötig nach jedem Neustart, sonst meldet
-   `kcadm.sh` „No server specified“, siehe `keycloak/README.md`):
+   `kcadm.sh` „No server specified“, siehe [KEYCLOAK.md](KEYCLOAK.md#die-wichtigste-regel-nur-beim-allerersten-start)):
    ```bash
    cd /opt/pl2-hfh
    docker compose exec keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080/idp --realm master --user admin
@@ -354,8 +428,182 @@ Trifft das den Deploy eines Merges, wird PROD nicht aktualisiert – der Job
 | `deploy-int` rot, Merge gesperrt | Job-Log lesen. Meist `.env`-Prüfung, `nginx -t` oder Health-Check. Fix per neuem Commit im PR |
 | `deploy-prod` rot nach Merge | PROD läuft mit dem alten Stand weiter, wenn `nginx -t` scheitert. Sonst `docker compose ps` und `logs` auf PROD, Rollback (oben) |
 | 502 | `docker compose ps`: Ist die App `healthy`? `docker compose logs app --tail=100` |
-| Zertifikatswarnung | `certbot certificates`, `nginx/README.md` Abschnitt 9 |
+| Zertifikatswarnung | `certbot certificates`, [NGINX.md](NGINX.md#wenn-etwas-schiefgeht) |
 | Login geht nicht | `docker compose logs keycloak --tail=100`. `KC_HOSTNAME` und Redirect-URIs zur Domain passend? |
 | „Secret SSH_HOST_PROD fehlt“ | Secret im Environment `PROD` anlegen, nicht unter den Repository-Secrets |
 
 Logs: `docker compose logs <dienst>`. Pro Dienst höchstens 5 × 10 MB.
+
+---
+
+## Monitoring
+
+Das Profil `monitoring` startet Uptime Kuma und Netdata:
+
+```bash
+cd /opt/pl2-hfh
+./scripts/setup_monitoring.sh
+docker compose --profile sso --profile monitoring up -d
+```
+
+Die Dashboards werden nur über HTTPS und Basic Auth angeboten:
+
+- Uptime Kuma: `https://kuma.pflege-finder.example.org/` – **eigene Subdomain**, weil Kuma keinen Subpath-Betrieb unterstützt (Redirects/Assets zeigen auf `/`, nicht auf `/kuma/`). Voraussetzungen: DNS-Record `kuma.<domain>` auf die Server-IP und certbot-Zertifikat um die Subdomain erweitern (siehe [NGINX.md](NGINX.md#subdomain-ins-zertifikat-aufnehmen-z-b-kumaprojekthfhtech)). Alte Aufrufe von `https://pflege-finder.example.org/kuma/...` leitet nginx auf die Subdomain um.
+- Netdata: `https://netdata.pflege-finder.example.org/` (eigene Subdomain wie Kuma; Voraussetzungen: DNS-Record `netdata.<domain>` auf die Server-IP und certbot-SAN erweitern, siehe [NGINX.md](NGINX.md#certbot))
+
+Uptime Kuma prüft den bestehenden HTTPS-Endpunkt
+`https://pflege-finder.example.org/healthz` sowie optional die Keycloak-Seite
+`https://pflege-finder.example.org/idp/realms/hfh-pflege/.well-known/openid-configuration`.
+Ein Ausfall erzeugt einen Alarm nur, wenn in der Kuma-Oberfläche ein
+Benachrichtigungskanal aktiviert wird.
+
+Für spätere E-Mail-Alarme dient Uptime Kuma als Konfigurationsstelle: Unter
+_Settings → Notifications_ einen SMTP-Typ hinzufügen, SMTP-Host/Port und
+Anmeldedaten eintragen und den Kanal allen Produktivmonitors zuweisen. Diese
+SMTP-Zugangsdaten gehören in Uptime Kuma beziehungsweise in die Passwort-/Secrets
+-Verwaltung des Betreibers, nicht in Git oder `.env`. Nach Einrichtung sollten
+Ausfall- und Wiederherstellungs-Mails getestet werden.
+
+Netdata läuft lokal ohne Netdata-Cloud-Verbindung. Es liefert CPU, RAM, Disk,
+Netzwerk und Docker-Container-Metriken. PostgreSQL-Metriken werden durch die
+automatische Agent-Erkennung ergänzt; zuerst `docker compose logs netdata`
+prüfen, falls ein Modul nicht erscheint.
+
+**Alarminterpretation und Maßnahmen:**
+
+- `/healthz` nicht erreichbar: zuerst `docker compose ps` und
+  `docker compose logs --tail=100 app nginx app-db` prüfen.
+- Keycloak nicht erreichbar: `docker compose ps keycloak keycloak-db` und
+  `docker compose logs --tail=100 keycloak keycloak-db` prüfen.
+- CPU/RAM/Disk alarmiert: `docker stats`, `df -h` und die Netdata-Dashboards prüfen.
+- Für einen HTTP-502- oder Timeout-Alarm nginx, App und Abhängigkeiten gemeinsam prüfen.
+- Bei Zertifikatsalarm auf Ablaufzeit und den Certbot-Timer prüfen.
+
+---
+
+## Datenbank-Backups und Wiederherstellung
+
+Regelmäßige Dumps für `pflegedb` und `keycloak` erstellt
+`scripts/backup_db.sh` als PostgreSQL-Custom-Format mit `pg_dump -Fc`. Das
+Skript rotiert Dateien nach 14 Tagen und prüft jeden Dump mit `pg_restore --list`.
+Auf PROD ist der Cronjob wie in Phase 3.3, Punkt 5 eingerichtet.
+
+Die Datenbanken `app-db/pflegedb` und `keycloak-db/keycloak` werden logisch mit
+`pg_dump -Fc -Z 9` gesichert. Das Custom-Format wird mit `pg_restore` gelesen
+und ist portabler als ein Docker-Volume-Snapshot. Das Skript stoppt keine
+Container und enthält keine Datenbank-Passwörter oder sonstigen Secrets.
+
+```mermaid
+flowchart LR
+    K[(keycloak-db)] -->|täglich 03:30| S[/var/backups/pl2-hfh/]
+    A[(app-db)] -->|täglich 03:30| S
+    S -->|regelmäßig kopieren| O[andere Sicherung]
+    O -.->|im Notfall| R[pg_restore]
+```
+
+| Frage | Antwort |
+|---|---|
+| **Was wird gesichert?** | Beide Datenbanken einzeln: `pflegedb-<UTC-Zeit>.dump` und `keycloak-<UTC-Zeit>.dump` |
+| **Wann?** | Täglich um 03:30 Uhr; zusätzlich von Hand vor Updates |
+| **Wo?** | `/var/backups/pl2-hfh`, Standard-Aufbewahrung 14 Tage |
+| **Nicht im Scope** | Keine `.env`-Secrets, Zertifikate, Volume-Dateiebenen oder Verschlüsselung |
+| **Dateirechte** | Verzeichnis und Dump-Dateien erhalten Modus `700` bzw. `600` |
+
+### Einrichtung und tägliche Ausführung
+
+Auf dem Server muss das Repository unter `/opt/pl2-hfh` liegen. Beide Datenbank-
+Container müssen laufen und das Keycloak-Profil muss aktiviert sein:
+
+```bash
+cd /opt/pl2-hfh
+docker compose --profile sso up -d app-db keycloak-db
+chmod 700 scripts/backup_db.sh
+./scripts/backup_db.sh
+ls -lh /var/backups/pl2-hfh
+```
+
+Für einen eigenen Aufbewahrungszeitraum kann die Variable `RETENTION_DAYS`
+beim Aufruf gesetzt werden; der Default ist 14 Tage:
+
+```text
+30 3 * * * cd /opt/pl2-hfh && ./scripts/backup_db.sh >> /var/log/pl2-backup.log 2>&1
+```
+
+Die Zeile kann als Root oder als ein Benutzer mit Docker-Zugriff in `crontab -e`
+eingetragen werden. Der gleichzeitige Start wird mit einem Lock verhindert.
+Eine Kopie außerhalb des Servers sollte separat geplant werden; sie ist bewusst
+nicht Bestandteil des Repository-Skripts:
+
+```bash
+scp '<benutzer>@<server>:/var/backups/pl2-hfh/*.dump' ~/Backups/pl2-hfh/
+```
+
+### Probe: Restore in Testdatenbanken
+
+Restore-Probe am 19.11.2026 durchgeführt: Die erzeugten Dumps beider Datenbanken
+wurden mit `pg_restore --clean --if-exists --no-owner --no-privileges` in jeweils
+frische Testdatenbanken eingespielt. Die App-Wiederherstellung ergab 4092 Einträge
+in `centers`; der Keycloak-Dump ließ sich ebenfalls vollständig in die leere
+Testdatenbank einlesen. Anschließend wurden beide Testdatenbanken wieder gelöscht.
+Die lokalen Produktivdatenbanken blieben unberührt.
+
+```bash
+cd /opt/pl2-hfh
+BACKUP=/var/backups/pl2-hfh
+APP_DUMP=$(ls -t "$BACKUP"/pflegedb-*.dump | head -n1)
+KC_DUMP=$(ls -t "$BACKUP"/keycloak-*.dump | head -n1)
+
+docker compose exec keycloak-db createdb -U keycloak keycloak_restore_test
+docker compose exec -T keycloak-db pg_restore --clean --if-exists --no-owner --no-privileges \
+  -U keycloak -d keycloak_restore_test < "$KC_DUMP"
+docker compose exec keycloak-db psql -U keycloak -d keycloak_restore_test \
+  -c 'SELECT count(*) AS user_count FROM user_entity;' \
+  -c 'SELECT count(*) AS realm_count FROM realm;'
+docker compose exec keycloak-db dropdb -U keycloak keycloak_restore_test
+
+# Analog für die App-Datenbank:
+docker compose exec app-db createdb -U pl2 pflegedb_restore_test
+docker compose exec -T app-db pg_restore --clean --if-exists --no-owner --no-privileges \
+  -U pl2 -d pflegedb_restore_test < "$APP_DUMP"
+docker compose exec app-db psql -U pl2 -d pflegedb_restore_test \
+  -c 'SELECT count(*) AS center_count FROM centers;'
+docker compose exec app-db dropdb -U pl2 pflegedb_restore_test
+```
+
+Die tatsächlichen Tabellen- und Sichtnamen können mit `pg_restore --list`
+geprüft werden. Bei Abweichungen den Restore nach den Produktivtabellen
+des jeweiligen Backups anpassen.
+
+### Restore der App-Datenbank
+
+Nur bei Datenverlust durchführen. Alle Änderungen nach dem gewählten
+Backup-Zeitpunkt gehen dabei verloren:
+
+```bash
+cd /opt/pl2-hfh
+APP_DUMP=/var/backups/pl2-hfh/pflegedb-<UTC-Zeit>.dump
+docker compose stop app
+docker compose exec app-db dropdb -U pl2 pflegedb
+docker compose exec app-db createdb -U pl2 pflegedb
+docker compose exec -T app-db pg_restore --clean --if-exists --no-owner --no-privileges \
+  -U pl2 -d pflegedb < "$APP_DUMP"
+docker compose up -d app
+```
+
+### Restore der Keycloak-Datenbank
+
+```bash
+cd /opt/pl2-hfh
+KC_DUMP=/var/backups/pl2-hfh/keycloak-<UTC-Zeit>.dump
+docker compose stop keycloak
+docker compose exec keycloak-db dropdb -U keycloak keycloak
+docker compose exec keycloak-db createdb -U keycloak keycloak
+docker compose exec -T keycloak-db pg_restore --clean --if-exists --no-owner --no-privileges \
+  -U keycloak -d keycloak < "$KC_DUMP"
+docker compose --profile sso up -d keycloak
+```
+
+Danach Login der App und die Keycloak-Admin-Konsole prüfen. Das Datenbank-
+Passwort aus `.env` muss zum wiederhergestellten Datenbankinhalt passen.
+
+Weitere Technik: [KEYCLOAK.md](KEYCLOAK.md), [NGINX.md](NGINX.md), [ARCHITEKTUR.md](ARCHITEKTUR.md).
