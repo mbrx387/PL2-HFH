@@ -251,6 +251,63 @@ Werte von INT übernehmen. Die Werte trägst nur du ein.
 
 ---
 
+## Benutzerverwaltung einschalten
+
+Die Benutzerverwaltung (Menüpunkt „Benutzer“, nur für Admins) ist ab Werk aus.
+Sie nutzt den Keycloak-Service-Account `pflege-finder-admin`. Einschalten, erst
+auf INT, dann auf PROD (Server `/opt/pl2-hfh`, User `deploy`):
+
+1. Client anlegen bzw. aktualisieren: `./keycloak/configure.sh` (fragt das
+   Admin-Passwort ab). Ein bestehender Realm kennt den Client
+   `pflege-finder-admin` sonst nicht – `realm-export.json` wird nur beim
+   allerersten Start importiert. Das Skript setzt Rollen, Scope-Mappings und
+   den Client-Scope `kc-admin-api`; ohne diesen lehnt Keycloak ab 26.8.2 jede
+   Admin-Anfrage mit 401 ab (App zeigt „Service-Account-Berechtigungen fehlen“).
+   Danach das Secret auslesen und in der `.env` eintragen
+   (`KEYCLOAK_ADMIN_CLIENT_SECRET=<Secret>`):
+   ```bash
+   CID=$(docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get clients -r hfh-pflege -q clientId=pflege-finder-admin --fields id --format csv --noquotes)
+   docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get clients/$CID/client-secret -r hfh-pflege
+   ```
+2. Rechte des Service-Accounts prüfen. Zuerst im Container anmelden (ohne `-T`,
+   damit die Passwortabfrage klappt; nötig nach jedem Neustart, sonst meldet
+   `kcadm.sh` „No server specified“, siehe `keycloak/README.md`):
+   ```bash
+   cd /opt/pl2-hfh
+   docker compose exec keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080/idp --realm master --user admin
+   ```
+   Meldet `kcadm.sh` danach „Invalid token issuer“ (im Realm `master` ist eine
+   `frontendUrl` gesetzt), denselben Anmeldebefehl noch einmal ausführen.
+   Dann die Rechte abfragen:
+   ```bash
+   docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get-roles -r hfh-pflege --uusername service-account-pflege-finder-admin --cclientid realm-management
+   ```
+   Erwartet: `view-users`, `manage-users`, `query-groups`. Fehlt eine Rolle,
+   sie dem Service-Account im Client `realm-management` zuweisen.
+3. In der `.env` `KEYCLOAK_ADMIN_ENABLED=true` setzen.
+4. App neu starten: `docker compose up -d app`.
+   Auf PROD wird `KEYCLOAK_ADMIN_ENABLED` erst eingeschaltet, nachdem die neue
+   Oberfläche (Etappe 3) gemergt ist.
+5. Als Admin anmelden: Menüpunkt „Benutzer“ ist sichtbar, die Liste lädt.
+   Ist die Keycloak-Verwaltung nicht erreichbar oder fehlen Rechte, bleibt der
+   Bereich aus bzw. zeigt eine Fehlermeldung (503).
+
+**Erwartet beim ersten Deploy dieser Funktion:** Alle bestehenden
+Login-Sitzungen werden einmal beendet (Sitzungen ohne `login_at` müssen sich neu
+anmelden). Das ist gewollt, kein Fehler.
+
+**Änderungen direkt in der Keycloak-Konsole:** Deaktivieren oder Gruppenwechsel
+dort wirken nicht auf laufende App-Sitzungen, denn die frühere Sitzungsprüfung
+wurde bewusst entfernt. Solche Änderungen deshalb in der App vornehmen (sie
+widerruft den Zugriff und beendet die Keycloak-Sitzung) oder die Person muss
+sich neu anmelden.
+
+**Ausschalten:** `KEYCLOAK_ADMIN_ENABLED=false`, dann `docker compose up -d app`.
+
+Ablauf für eine Vorführung: `docs/DEMO_BENUTZERVERWALTUNG.md`.
+
+---
+
 ## Phase 4: Betrieb
 
 **Jede Änderung:** PR → INT prüfen (`projekthfh.tech`) → Merge → INT und PROD

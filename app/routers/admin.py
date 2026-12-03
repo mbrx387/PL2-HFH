@@ -142,11 +142,22 @@ def audit(request, action, uid, username, detail=''):
 
 
 @router.get('/audit')
-async def list_audit(limit: int = Query(50, ge=1, le=100), before: int | None = None):
+async def list_audit(
+    limit: int = Query(50, ge=1, le=100),
+    before: int | None = Query(None, ge=1, le=2**63 - 1),
+):
     return read_audit(limit, before)
 
 
 SETUP_ACTIONS = ('UPDATE_PASSWORD', 'CONFIGURE_TOTP')
+
+
+def top_group(groups):
+    """Hoechste Gruppe als wirksame App-Rolle: Admins > Redaktion > Lesend."""
+    for name in ('Admins', 'Redaktion', 'Lesend'):
+        if name in groups:
+            return name
+    return None
 
 
 @router.get('/users')
@@ -200,7 +211,7 @@ async def list_users(request: Request):
             'id': uid, 'username': u.get('username', ''),
             'firstName': u.get('firstName', ''), 'lastName': u.get('lastName', ''),
             'email': u.get('email', ''), 'enabled': enabled,
-            'group': groups[0] if len(groups) == 1 else None,
+            'group': top_group(groups),
             'status': status, 'setup_pending': pending,
             'last_login': login.isoformat() if login else None,
             'is_self': uid == own_id, 'can_manage': uid != own_id,
@@ -299,8 +310,9 @@ async def delete_user(uid: str, payload: DeleteUser, request: Request):
         if payload.confirm_username.casefold() != username.casefold():
             raise HTTPException(422, 'Benutzername stimmt nicht ueberein')
         await ensure_not_last_admin(kc, uid)
-        await kc.request('DELETE', f'users/{uid}')
+        # Widerruf zuerst, damit er auch bei einem Fehler beim Loeschen gilt.
         revoke_access(uid)
+        await kc.request('DELETE', f'users/{uid}')
     audit(request, 'delete_user', uid, username)
     return {'id': uid}
 
