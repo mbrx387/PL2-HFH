@@ -218,3 +218,26 @@ def test_no_issue_markers_left():
         if marker in (root / name).read_text(encoding="utf-8")
     ]
     assert not found
+
+
+def test_callback_works_without_session_id(make_app, monkeypatch):
+    # Die Keycloak-Sitzungs-ID wird nicht mehr gebraucht; fehlt sie, darf der Login nicht scheitern.
+    app = make_app(
+        AUTH_ENABLED="true", OIDC_ISSUER="https://example.test/idp/realms/hfh-pflege",
+        OIDC_CLIENT_ID="pflege-finder", OIDC_CLIENT_SECRET="login-test",
+        KEYCLOAK_ADMIN_ENABLED="true", KEYCLOAK_ADMIN_CLIENT_SECRET="admin-test",
+    )
+    from app.auth import oauth
+
+    async def login(request):
+        return {"userinfo": {"sub": "actor", "roles": ["admin"]}}
+
+    monkeypatch.setattr(oauth.keycloak, "authorize_access_token", login)
+    with TestClient(app) as client:
+        assert client.get("/auth/callback", follow_redirects=False).status_code == 307
+
+
+def test_env_example_keeps_admin_api_off():
+    root = Path(__file__).resolve().parent.parent
+    text = (root / ".env.example").read_text(encoding="utf-8")
+    assert re.search(r"^KEYCLOAK_ADMIN_ENABLED=false\s*$", text, re.M)

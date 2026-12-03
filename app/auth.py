@@ -180,13 +180,7 @@ async def callback(request: Request):
     token = await oauth.keycloak.authorize_access_token(request)
     userinfo = token.get("userinfo") or await oauth.keycloak.userinfo(token=token)
 
-    session_id = (token.get("userinfo") or {}).get("sid") or userinfo.get("sid") or token.get("session_state")
-    if settings.keycloak_admin_enabled and not session_id:
-        request.session.clear()
-        raise HTTPException(503, "Keycloak-Sitzungs-ID fehlt")
-    
     request.session["user"] = {
-        "sid": session_id,
         "sub": userinfo.get("sub"),
         "email": userinfo.get("email"),
         "name": userinfo.get("name") or userinfo.get("preferred_username"),
