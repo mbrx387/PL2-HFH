@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import get_settings
-from app.user_admin_models import access_revoked_since
+from app.user_admin_models import access_revoked_since, record_login
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -192,6 +192,8 @@ async def callback(request: Request):
     # id_token wird fuer den vollstaendigen Logout (End-Session bei Keycloak,
     # nicht nur lokal) gebraucht.
     request.session["id_token"] = token.get("id_token")
+    if userinfo.get("sub"):
+        record_login(str(userinfo["sub"]))
 
     destination = request.session.pop("post_login_redirect", "/")
     return RedirectResponse(url=destination)

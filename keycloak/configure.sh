@@ -153,6 +153,15 @@ for role in view-users manage-users query-groups; do
   printf '[%s]\n' "$ROLE_JSON" | kc create \
     "clients/$ADMIN_CID/scope-mappings/clients/$MANAGEMENT_CID" -r "$REALM" -f -
 done
+# Ab Keycloak 26.8.2 nimmt die Admin-API nur Tokens mit dem Client-Scope
+# kc-admin-api an (Audience); ohne ihn antwortet sie mit 401.
+ADMIN_API_SCOPE_ID="$(kc get client-scopes -r "$REALM" --fields id,name --format csv --noquotes \
+  | tr -d '\r' | grep ',kc-admin-api$' | cut -d, -f1 || true)"
+if [ -z "$ADMIN_API_SCOPE_ID" ]; then
+  echo "Client-Scope kc-admin-api fehlt (Keycloak ab 26.8.2 noetig)" >&2
+  exit 1
+fi
+kc update "clients/$ADMIN_CID/default-client-scopes/$ADMIN_API_SCOPE_ID" -r "$REALM"
 
 if [ "$DELETE_DEMO" = true ]; then
   echo "== Demo-Konto loeschen"

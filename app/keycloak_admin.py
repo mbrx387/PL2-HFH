@@ -79,6 +79,22 @@ class KeycloakAdmin:
     async def user_groups(self, uid):
         return await self.request('GET', f'users/{quote(uid, safe="")}/groups', params={'max': 1000})
 
+    async def group_members(self, group_id):
+        return await self.request(
+            'GET', f'groups/{quote(group_id, safe="")}/members',
+            params={'max': 1000, 'briefRepresentation': 'true'},
+        ) or []
+
+    async def is_locked(self, uid):
+        # Brute-Force-Sperre: Feld "disabled" ist true, solange das Konto gesperrt ist.
+        status = await self.request(
+            'GET', f'attack-detection/brute-force/users/{quote(uid, safe="")}')
+        return bool((status or {}).get('disabled'))
+
+    async def unlock(self, uid):
+        await self.request(
+            'DELETE', f'attack-detection/brute-force/users/{quote(uid, safe="")}')
+
     async def set_group(self, uid, group):
         if group is not None and group not in GROUPS:
             raise HTTPException(422, "Ungueltige Zugriffsgruppe")
