@@ -109,6 +109,8 @@ def test_audit_paging(make_app, monkeypatch):
         assert [e["target_username"] for e in second] == ["a"]
         assert client.get("/api/admin/audit?limit=0").status_code == 422
         assert client.get("/api/admin/audit?limit=101").status_code == 422
+        assert client.get("/api/admin/audit?before=0").status_code == 422
+        assert client.get(f"/api/admin/audit?before={2**63}").status_code == 422
 
 
 def test_audit_requires_admin(make_app, monkeypatch):

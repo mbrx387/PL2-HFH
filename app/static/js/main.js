@@ -118,7 +118,7 @@ async function api(path, options = {}) {
   if (res.status === 204) return null;
   const data = await res.json();
   if (!res.ok) {
-    if (res.status === 403) throw new Error("Keine Berechtigung für diese Aktion.");
+    if (res.status === 403 && !data.detail) throw new Error("Keine Berechtigung für diese Aktion.");
     throw new Error(formatApiError(data.detail));
   }
   return data;

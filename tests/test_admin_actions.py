@@ -183,6 +183,29 @@ def test_delete_revokes_access(actions_client):
     assert access_revoked_since(INARA, before) is True
 
 
+def test_delete_revokes_before_keycloak_delete(actions_client, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.routers import admin
+    from app.user_admin_models import access_revoked_since
+
+    client, headers, _ = actions_client
+    real_kc = admin.KeycloakAdmin
+
+    class FailingDelete(real_kc):
+        async def request(self, method, path, **kwargs):
+            if method == "DELETE":
+                raise HTTPException(502, "Keycloak-Fehler")
+            return await super().request(method, path, **kwargs)
+
+    monkeypatch.setattr(admin, "KeycloakAdmin", FailingDelete)
+    before = datetime.now(UTC) - timedelta(seconds=5)
+    response = client.request("DELETE", f"/api/admin/users/{INARA}", headers=headers,
+                              json={"confirm_username": "inara"})
+    assert response.status_code == 502
+    assert access_revoked_since(INARA, before) is True
+
+
 def test_new_actions_need_csrf(actions_client):
     client, _, state = actions_client
     base = f"/api/admin/users/{INARA}"

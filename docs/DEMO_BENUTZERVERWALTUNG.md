@@ -10,9 +10,14 @@ Dauer etwa 10 Minuten. Vorher: Benutzerverwaltung eingeschaltet
 3. **Erstlogin (privates Fenster):** Mit dem Demo-Konto und dem Startpasswort
    anmelden, neues Passwort setzen und den OTP-Authenticator einrichten.
 4. **Gruppe ändern:** Im Hauptfenster in der Zeile des Demo-Kontos „⋯“, Gruppe
-   auf „Redaktion“ ändern. Die Liste zeigt die neue Gruppe.
-5. **Deaktivieren:** „⋯“, „Deaktivieren“, bestätigen. Das private Fenster
-   landet beim nächsten Klick wieder beim Login und kommt nicht mehr hinein.
+   auf „Redaktion“ ändern. Die Liste zeigt die neue Gruppe. Die Änderung
+   widerruft den Zugriff und beendet die Keycloak-Sitzung: Das private Fenster
+   ist danach abgemeldet. Dort erneut anmelden (Passwort und OTP): Jetzt sind
+   die Rechte von „Redaktion“ sichtbar, z. B. der Bereich „Datenpflege“.
+5. **Deaktivieren:** „⋯“, „Deaktivieren“, bestätigen. Im privaten Fenster die
+   Seite neu laden oder eine Suche starten (ein Wechsel der Ansicht sendet
+   keine Anfrage): Es erscheint die Login-Seite, und das Konto kommt nicht mehr
+   hinein.
 6. **Protokoll zeigen:** Unter der Tabelle stehen die letzten Aktionen
    (anlegen, Gruppe geändert, deaktiviert) mit Zeit und Akteur. „Weitere laden“
    zeigt ältere Einträge.

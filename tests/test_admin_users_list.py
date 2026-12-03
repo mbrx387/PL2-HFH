@@ -162,7 +162,10 @@ def test_list_survives_failing_lock_checks(client):
     assert users["lock"]["status"] == "gesperrt"
 
 
-def test_list_user_in_two_groups_has_no_group(client):
-    FakeKC.users = [_user("u1")]
-    FakeKC.members = {"g-l": ["u1"], "g-a": ["u1"]}
-    assert _by_id(client.get("/api/admin/users"))["u1"]["group"] is None
+def test_list_user_in_two_groups_shows_highest_group(client):
+    # Wirksame App-Rolle: Admins > Redaktion > Lesend.
+    FakeKC.users = [_user("u1"), _user("u2")]
+    FakeKC.members = {"g-l": ["u1", "u2"], "g-r": ["u2"], "g-a": ["u1"]}
+    rows = _by_id(client.get("/api/admin/users"))
+    assert rows["u1"]["group"] == "Admins"
+    assert rows["u2"]["group"] == "Redaktion"

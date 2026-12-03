@@ -288,6 +288,12 @@ auf INT, dann auf PROD (Server `/opt/pl2-hfh`, User `deploy`):
 Login-Sitzungen werden einmal beendet (Sitzungen ohne `login_at` müssen sich neu
 anmelden). Das ist gewollt, kein Fehler.
 
+**Änderungen direkt in der Keycloak-Konsole:** Deaktivieren oder Gruppenwechsel
+dort wirken nicht auf laufende App-Sitzungen, denn die frühere Sitzungsprüfung
+wurde bewusst entfernt. Solche Änderungen deshalb in der App vornehmen (sie
+widerruft den Zugriff und beendet die Keycloak-Sitzung) oder die Person muss
+sich neu anmelden.
+
 **Ausschalten:** `KEYCLOAK_ADMIN_ENABLED=false`, dann `docker compose up -d app`.
 
 Ablauf für eine Vorführung: `docs/DEMO_BENUTZERVERWALTUNG.md`.
