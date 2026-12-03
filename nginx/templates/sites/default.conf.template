@@ -27,7 +27,7 @@ map $host $canonical_host {
 # --- TLS-Einstellungen (http-Ebene, gelten fuer alle 443-Server) ----------
 # Server: Let's-Encrypt-Zertifikat, von certbot nach nginx/certs/ kopiert
 # (scripts/certbot-deploy-hook.sh). Lokal: selbstsigniert
-# (scripts/generate_dev_cert.sh). Details: nginx/README.md, Abschnitt certbot.
+# (scripts/generate_dev_cert.sh). Details: docs/NGINX.md, Abschnitt certbot.
 ssl_certificate     /etc/nginx/certs/fullchain.pem;
 ssl_certificate_key /etc/nginx/certs/privkey.pem;
 # Mozilla "intermediate"-Profil

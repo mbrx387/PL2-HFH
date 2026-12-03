@@ -1,4 +1,4 @@
-# Isolierte Infrastruktur NUR fuer die End-to-End-Tests (siehe README.md, Abschnitt 7).
+# Isolierte Infrastruktur NUR fuer die End-to-End-Tests (siehe docs/ENTWICKLUNG.md, Tests).
 #
 #   docker compose -f e2e/docker-compose.e2e.yml up -d --wait
 #   docker compose -f e2e/docker-compose.e2e.yml down -v

@@ -55,6 +55,6 @@ jobs:
           days=$(( ( $(date -d "$end" +%s) - $(date +%s) ) / 86400 ))
           echo "${{ matrix.stage }}: Zertifikat fuer ${HOST} gueltig bis ${end} (noch ${days} Tage)."
           if [ "$days" -lt "$MIN_DAYS" ]; then
-            echo "::error::${{ matrix.stage }}: Zertifikat laeuft in ${days} Tagen ab - certbot-Verlaengerung pruefen (nginx/README.md)."
+            echo "::error::${{ matrix.stage }}: Zertifikat laeuft in ${days} Tagen ab - certbot-Verlaengerung pruefen (docs/NGINX.md)."
             exit 1
           fi

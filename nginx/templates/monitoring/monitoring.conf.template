@@ -31,7 +31,7 @@ server {
 # Voraussetzungen:
 #   - DNS: A/AAAA-Record kuma.${PUBLIC_HOST} -> Server-IP
 #   - TLS: certbot-Zertifikat um kuma.${PUBLIC_HOST} erweitern
-#     (nginx/README.md, Abschnitt 7)
+#     (docs/NGINX.md, Abschnitt certbot)
 server {
     listen 443 ssl;
     http2 on;
@@ -68,7 +68,7 @@ server {
 # eigene Subdomain. Voraussetzungen analog zu Block 5:
 #   - DNS: A/AAAA-Record netdata.${PUBLIC_HOST} -> Server-IP
 #   - TLS: certbot-Zertifikat um netdata.${PUBLIC_HOST} erweitern
-#     (nginx/README.md, Abschnitt 7)
+#     (docs/NGINX.md, Abschnitt certbot)
 server {
     listen 443 ssl;
     http2 on;

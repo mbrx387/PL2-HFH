@@ -98,7 +98,7 @@ services:
       - ./nginx/certs:/etc/nginx/certs:ro
       # certbot (Webroot) schreibt die Challenge-Dateien auf dem Host nach
       # nginx/acme-challenge/, nginx liefert sie unter
-      # /.well-known/acme-challenge/ aus (siehe nginx/README.md, certbot).
+      # /.well-known/acme-challenge/ aus (siehe docs/NGINX.md, certbot).
       - ./nginx/acme-challenge:/var/www/certbot:ro
     networks:
       - internal
@@ -113,7 +113,7 @@ services:
   # Keycloak (SSO) + eigene Postgres-DB. Aktivieren mit:
   #   docker compose --profile sso up -d
   # Die App erzwingt den Login ueber dieses Keycloak (siehe app/auth.py);
-  # Inbetriebnahme/Bootstrapping: README.md, Abschnitt 8.
+  # Inbetriebnahme/Bootstrapping: docs/BETRIEB.md, Server-Inbetriebnahme.
   keycloak-db:
     image: postgres:16-alpine
     profiles: ["sso"]
