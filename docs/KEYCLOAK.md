@@ -93,6 +93,30 @@ Was die Realm-Datei und das Skript setzen:
 | Einmalcode (OTP) für neue Konten | Pflicht beim ersten Login | nein | ja |
 | Login-Schutz im Realm `master` | wie oben | nein | ja |
 
+## Ausweise (Tokens), PKCE und offene Punkte
+
+Nach einem erfolgreichen Login stellt Keycloak drei digital unterschriebene
+Dokumente aus. Die Unterschrift kann niemand fälschen: Die App erkennt sofort,
+ob ein Ausweis wirklich von unserer Behörde stammt.
+
+| | Ausweis | Frage, die er beantwortet | Gültigkeit |
+|---|---|---|---|
+| 🪪 | **ID-Token** | „Wer bist du?“ (Name, E-Mail) | einmalig beim Login |
+| 🎟️ | **Access-Token** | „Was darfst du?“ (Rollen) | 5 Minuten |
+| 🔄 | **Refresh-Token** | „Bitte verlängern“, ohne erneutes Passwort | so lange wie die Sitzung |
+
+Unsere App liest Name, E-Mail und Rollen aus und merkt sie sich in einem
+signierten Cookie für höchstens 8 Stunden.
+
+PKCE ist im Client erzwungen: *Clients → pflege-finder → Settings →
+Capability config → Require PKCE*. Eine Login-Anfrage ohne PKCE wird
+abgelehnt.
+
+Offene Punkte:
+- Login mit dem HFH-Konto über einen Identity Provider ist geplant (Issue #52).
+- „Passwort vergessen“ bleibt aus, bis ein E-Mail-Versand eingerichtet ist
+  (Issue #53). Bis dahin setzt ein Admin das Passwort zurück.
+
 ## Häufige Aufgaben in der Admin-Konsole
 
 Alle Wege beziehen sich auf den Realm **`hfh-pflege`** (oben links auswählen).
