@@ -13,12 +13,13 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.auth import LoginRequiredMiddleware, has_permission
 from app.auth import router as auth_router
-from app.config import get_settings
+from app.config import get_settings, is_placeholder
 from app.database import engine
 from app.mail_models import ensure_mail_history_table
 from app.maintenance import ensure_manual_maintenance_columns
-from app.routers import centers, mail
+from app.routers import admin, centers, mail
 from app.security import SecurityHeadersMiddleware
+from app.user_admin_models import ensure_user_admin_tables
 
 settings = get_settings()
 
@@ -30,17 +31,24 @@ logger = logging.getLogger("app")
 async def lifespan(app: FastAPI):
     # Fail-Fast statt fail-open: eine Anwendung, die Logins erzwingen soll,
     # aber nicht kann (weil Keycloak-Zugangsdaten fehlen), startet lieber gar
-    # nicht, als unbemerkt offen zu laufen. Siehe README/ROADMAP fuer den
+    # nicht, als unbemerkt offen zu laufen. Siehe docs/BETRIEB.md fuer den
     # Bootstrapping-Ablauf (Keycloak zuerst, dann Secret eintragen).
     if settings.auth_enabled and not settings.oidc_configured:
         raise RuntimeError(
             "AUTH_ENABLED=true, aber OIDC_ISSUER/OIDC_CLIENT_ID/OIDC_CLIENT_SECRET sind "
             "nicht vollstaendig gesetzt. Entweder Keycloak zuerst hochfahren "
             "('docker compose --profile sso up -d keycloak'), das Client-Secret aus der "
-            "Admin-Konsole in .env eintragen (siehe README.md, Abschnitt 8) und die "
+            "Admin-Konsole in .env eintragen (siehe docs/BETRIEB.md, Server-Inbetriebnahme) und die "
             "App neu starten - oder fuer lokale Entwicklung ohne Login AUTH_ENABLED=false "
             "setzen (NICHT fuer den Produktivbetrieb)."
         )
+
+    if settings.keycloak_admin_enabled and (
+        not settings.auth_enabled
+        or is_placeholder(settings.keycloak_admin_client_id)
+        or is_placeholder(settings.keycloak_admin_client_secret)
+    ):
+        raise RuntimeError("KEYCLOAK_ADMIN_ENABLED erfordert OIDC und Admin-Client-Zugangsdaten")
     if settings.is_production and settings.secret_key_is_weak:
         raise RuntimeError(
             "SECRET_KEY ist ein Platzhalter oder kuerzer als 32 Zeichen - das darf im "
@@ -75,6 +83,8 @@ async def lifespan(app: FastAPI):
     # Issue #85: Sperrvermerk-Spalten (manuell_gepflegt/-von/-am) in centers
     # anlegen, falls sie fehlen (db/init/003 deckt nur frische Volumes ab).
     ensure_manual_maintenance_columns(engine)
+    # Widerrufstabelle fuer sofortige Rechteaenderungen (app/user_admin_models.py).
+    ensure_user_admin_tables(engine)
     logger.info("PostgreSQL-Verbindung und Schema sind bereit.")
     yield
     engine.dispose()
@@ -118,6 +128,8 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(centers.router)
 app.include_router(mail.router)
+if settings.auth_enabled and settings.keycloak_admin_enabled:
+    app.include_router(admin.router)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
@@ -152,10 +164,9 @@ def index(request: Request):
     # Nur fuer die Anzeige (Menuepunkt "Datenpflege" ein-/ausblenden); die
     # eigentliche Pruefung passiert serverseitig in require_permission().
     can_edit = has_permission(user, "write_centers") if settings.auth_enabled else True
-    # Eigene Berechtigung für Benutzerverwaltung
-    # Benutzerverwaltung bis zur Einrichtung des
-    # Keycloak-Service-Accounts deaktiviert.
-    can_manage_users = False
+    can_manage_users = (
+        settings.auth_enabled and settings.keycloak_admin_enabled and has_permission(user, "manage_users")
+    )
     # CSRF-Token pro Sitzung, nur fuer Admin-Formulare
     import secrets
     if can_manage_users and 'admin_csrf' not in request.session:

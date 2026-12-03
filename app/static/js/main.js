@@ -107,6 +107,10 @@ async function api(path, options = {}) {
     ...options,
   });
   const type = res.headers.get("content-type") || "";
+  if (res.status === 401) {
+    window.location.reload();
+    throw new Error("Sitzung abgelaufen – bitte erneut anmelden.");
+  }
   if (res.redirected || (res.status !== 204 && !type.includes("application/json"))) {
     window.location.reload();
     throw new Error("Sitzung abgelaufen – bitte erneut anmelden.");
@@ -114,7 +118,7 @@ async function api(path, options = {}) {
   if (res.status === 204) return null;
   const data = await res.json();
   if (!res.ok) {
-    if (res.status === 403) throw new Error("Keine Berechtigung für diese Aktion.");
+    if (res.status === 403 && !data.detail) throw new Error("Keine Berechtigung für diese Aktion.");
     throw new Error(formatApiError(data.detail));
   }
   return data;
@@ -156,8 +160,11 @@ function showView(name) {
 // Beim Öffnen der Historie oder des Dashboards die dokumentierten E-Mail-Übergaben aus PR#47 laden.
   if (name === "historie" || name === "dashboard") loadMailHistory();
 
-// Benutzerdaten nur bei Admin-Berechtigung laden
- if (name === "benutzer" && canManageUsers) loadUsers();
+  // Benutzerliste lädt users.js (nur für Admins eingebunden).
+  if (name === "benutzer") {
+    window.UserAdmin?.load();
+    window.UserAdmin?.reloadAudit?.();
+  }
   window.scrollTo(0, 0);
 }
 
@@ -863,176 +870,10 @@ async function loadDashboardCount() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Benutzerverwaltung – nur Frontend, kein Keycloak-Code              */
-/* ------------------------------------------------------------------ */
-function filterUsers() {
-  const searchInput = $("users-search");
-  const table = $("users-table-body");
-  if (!searchInput || !table) return;
-
-  const query = searchInput.value.trim().toLocaleLowerCase("de-DE");
-  for (const row of table.querySelectorAll("tr")) {
-    const username = (row.cells[0]?.textContent || "").toLocaleLowerCase("de-DE");
-    const email = (row.cells[1]?.textContent || "").toLocaleLowerCase("de-DE");
-    row.hidden = !username.includes(query) && !email.includes(query);
-  }
-}
-// Benutzer aus der vorhandenen FastAPI-Schnittstelle laden.
-async function loadUsers() {
-  const table = $("users-table-body");
-  const message = $("users-list-message");
-  if (!table || !message) return;
-
-  table.replaceChildren();
-  setMessage(message, "Benutzer werden geladen …");
-
-  try {
-    const users = await api("/api/admin/users");
-    if (!Array.isArray(users)) throw new Error("Ungültige Antwort der Benutzer-API.");
-
-    for (const user of users) {
-      const row = el("tr");
-      row.appendChild(el("td", null, user.username || "–"));
-      row.appendChild(el("td", null, user.email || "–"));
-      row.appendChild(el("td", null, user.enabled ? "Aktiv" : "Deaktiviert"));
-
-      const actions = el("td");
-      const button = el("button", "secondary-button", user.enabled ? "Deaktivieren" : "Aktivieren");
-      button.type = "button";
-      button.disabled = Boolean(user.is_self);
-      if (user.is_self) button.title = "Eigenes Konto kann nicht deaktiviert werden";
-
-      button.addEventListener("click", async () => {
-        if (!confirm(`Benutzer „${user.username}“ ${user.enabled ? "deaktivieren" : "aktivieren"}?`)) return;
-        button.disabled = true;
-        try {
-          await api(`/api/admin/users/${encodeURIComponent(user.id)}/enabled`, {
-            method: "PUT",
-            // CSRF-Schutz
-            headers: { "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
-            body: JSON.stringify({ enabled: !user.enabled }),
-          });
-          await loadUsers();
-        } catch (error) {
-          setMessage(message, error.message, "error");
-          button.disabled = false;
-        }
-      });
-
-    //  Gruppenwechsel in der Benutzerliste
-    const groupSelect = el("select");
-   const noGroup = el("option", null, "Keine Gruppe");
-    noGroup.value = "";
-    groupSelect.appendChild(noGroup);
-    for (const group of ["Lesend", "Redaktion", "Admins"]) {
-      const option = el("option", null, group);
-        option.value = group;
-           groupSelect.appendChild(option);
-         }
-        groupSelect.value = user.group || "";
-        groupSelect.disabled = Boolean(user.is_self) || user.group === "Admins";
-  
-       const saveGroupButton = el("button", "secondary-button", "Gruppe speichern");
-      saveGroupButton.type = "button";
-       saveGroupButton.disabled = groupSelect.disabled;
-       saveGroupButton.addEventListener("click", async () => {
-       const selectedGroup = groupSelect.value || null;
-       if (selectedGroup === user.group) return;
-        if (!confirm(`Gruppe für „${user.username}“ ändern?`)) return;
-        saveGroupButton.disabled = true;
-         try {
-           await api(`/api/admin/users/${encodeURIComponent(user.id)}/group`, {
-            method: "PUT",
-             headers: { "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
-              body: JSON.stringify({ group: selectedGroup }),
-           });
-             await loadUsers();
-           } catch (error) {
-             setMessage(message, `Gruppe konnte nicht geändert werden: ${error.message}`, "error");
-            saveGroupButton.disabled = false;
-           }
-        });
-         actions.appendChild(groupSelect);
-       actions.appendChild(saveGroupButton);
-        for (const [endpoint, label] of [["logout", "Sitzungen beenden"], ["reset-otp", "OTP zurücksetzen"]]) {
-        const action = el("button", "secondary-button", label);
-        action.type = "button";
-        action.addEventListener("click", async () => {
-          if (!confirm(`${label}: ${user.username}?`)) return;
-          action.disabled = true;
-          try {
-            await api(`/api/admin/users/${encodeURIComponent(user.id)}/${endpoint}`, {
-              method: "POST", headers: {"X-CSRF-Token": adminCsrf},
-            });
-            setMessage(message, "Aktion in Keycloak ausgeführt.", "success");
-          } catch (error) { setMessage(message, error.message, "error"); }
-          finally { action.disabled = false; }
-        });
-        actions.appendChild(action);
-      }
-    
-      actions.appendChild(button);
-      row.appendChild(actions);
-      table.appendChild(row);
-    }
-     // Aktuellen Suchfilter nach dem Neuladen erneut anwenden.
-    filterUsers();
-    
-    setMessage(message, users.length ? `${users.length} Benutzer angezeigt.` : "Noch keine Benutzer vorhanden.");
-  } catch (error) {
-    setMessage(message, `Benutzer konnten nicht geladen werden: ${error.message}`, "error");
-  }
-}
-
-// Formular sendet Daten an FastAPI; Keycloak wird nicht im Browser angesprochen.
-async function createUser(event) {
-  event.preventDefault();
-  const form = $("user-create-form");
-  const message = $("user-message");
-  const button = form.querySelector('button[type="submit"]');
-  button.disabled = true;
-
-  try {
-    await api("/api/admin/users", {
-      method: "POST",
-      // CSRF-Schutz
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
-      body: JSON.stringify({
-        username: $("user-username").value.trim(),
-        email: $("user-email").value.trim(),
-        password: $("user-password").value,
-        group: $("user-group").value,
-      }),
-    });
-    form.reset();
-    setMessage(message, "Benutzer erfolgreich angelegt.", "success");
-    await loadUsers();
-  } catch (error) {
-    setMessage(message, `Benutzer konnte nicht angelegt werden: ${error.message}`, "error");
-  } finally {
-    button.disabled = false;
-  }
-}
-
-/* ------------------------------------------------------------------ */
 /* Start                                                               */
 /* ------------------------------------------------------------------ */
 
 function bindEvents() {
- // Admin-Funktionen nur binden, wenn der Bereich vorhanden ist.
-  if (canManageUsers) {
-    const userForm = $("user-create-form");
-    const usersRefresh = $("users-refresh");
-    if (userForm) userForm.addEventListener("submit", createUser);
-    if (usersRefresh) usersRefresh.addEventListener("click", loadUsers);
-  
-// Live-Suche in der Benutzerverwaltung aktivieren.
- const usersSearch = $("users-search");
-    if (usersSearch) {
-      usersSearch.addEventListener("input", filterUsers);
-    }
-  }
-  
   document.querySelectorAll(".nav-link").forEach((link) => {
     link.addEventListener("click", (event) => {
       event.preventDefault();

@@ -4,7 +4,7 @@ Stand: Oktober 2026 · Anwendung läuft produktiv unter `https://projekthfh.tech
 (Login und automatisches Deployment funktionieren).
 
 Betriebsanleitung (Server-Inbetriebnahme, Keycloak): siehe
-[README, Abschnitt 8](../README.md#8-server-inbetriebnahme).
+[BETRIEB.md, Server-Inbetriebnahme](BETRIEB.md#server-inbetriebnahme).
 
 ---
 
@@ -54,7 +54,7 @@ Betriebsanleitung (Server-Inbetriebnahme, Keycloak): siehe
 ## 🔜 Als Nächstes
 
 ### Vor dem offiziellen Go-Live
-- [x] TLS-Zertifikat automatisieren (Let's Encrypt / certbot): seit 15.11.2026 webroot ohne nginx-Pause, Deploy-Hook kopiert und lädt nginx neu, täglicher Ablauf-Check (`nginx/README.md`, Abschnitt 7)
+- [x] TLS-Zertifikat automatisieren (Let's Encrypt / certbot): seit 15.11.2026 webroot ohne nginx-Pause, Deploy-Hook kopiert und lädt nginx neu, täglicher Ablauf-Check (`docs/NGINX.md`, Abschnitt certbot)
 - [ ] Echte persönliche Nutzer- und Admin-Konten anlegen und einer Gruppe
   (`Lesend`, `Redaktion`, `Admins`) zuordnen; Konsolenrechte separat freigeben.
   Der Demo-User ist aus dem Realm-Import entfernt; auf dem Server einmalig

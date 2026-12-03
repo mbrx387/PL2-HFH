@@ -1,4 +1,4 @@
-# End-to-End-Tests mit Playwright (siehe e2e/ und README.md, Abschnitt 7).
+# End-to-End-Tests mit Playwright (siehe e2e/ und docs/ENTWICKLUNG.md, Tests).
 # Laeuft komplett isoliert auf dem Runner: eigene Test-Datenbank (Docker,
 # tmpfs), App per uvicorn, Chromium headless. Keine Secrets, kein Zugriff auf
 # den Server oder produktive Daten.

@@ -296,6 +296,8 @@ def test_history_is_sorted_paginated_and_filterable(client):
 
 def _session_cookie(secret: str, user: dict) -> str:
     """Erzeugt ein Session-Cookie wie Starlette nach einem erfolgreichen Login."""
+    # Wie der Login-Callback: ohne login_at verlangt die Middleware eine neue Anmeldung.
+    user = {"login_at": datetime.now(UTC).isoformat(), **user}
     data = b64encode(json.dumps({"user": user}).encode("utf-8"))
     return TimestampSigner(secret).sign(data).decode("utf-8")
 
@@ -315,14 +317,6 @@ def test_mail_endpoints_require_login(make_app):
 
 def test_logged_in_user_is_recorded_as_sender(make_app, monkeypatch):
     app = make_app(**OIDC_ENV)
-
-    async def mock_validate_keycloak_session(user):
-        return bool(user.get("sub") and user.get("sid"))
-
-    monkeypatch.setattr(
-        "app.auth.validate_keycloak_session",
-        mock_validate_keycloak_session,
-    )
 
     with TestClient(app) as client:
         user = {
@@ -508,11 +502,6 @@ def test_delivery_confirmation_records_logged_in_user_and_requires_role(make_app
     app = make_app(**OIDC_ENV)
 
     # Wie in Inaaras Test: Keycloak-Sitzungspruefung nachbilden (ohne echten Keycloak).
-    async def mock_validate_keycloak_session(user):
-        return bool(user.get("sub") and user.get("sid"))
-
-    monkeypatch.setattr("app.auth.validate_keycloak_session", mock_validate_keycloak_session)
-
     with TestClient(app) as client:
         user = {"sub": "123", "email": "adrian@hfh.test", "roles": ["reader"], "sid": "test-session-id"}
         client.cookies.set("session", _session_cookie("x" * 40, user))

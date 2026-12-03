@@ -52,13 +52,14 @@ class Settings(BaseSettings):
     # Login-Pflicht fuer die gesamte Anwendung (ausser /auth/*, /static/*,
     # /healthz). Default = an (secure by default). Fuer schnelle lokale
     # UI-/Datenexploration ohne Keycloak explizit auf false setzen - siehe
-    # README/ROADMAP fuer die Begruendung und den Bootstrapping-Ablauf.
+    # docs/ARCHITEKTUR.md (Sicherheitskonzept) fuer die Begruendung und
+    # docs/BETRIEB.md (Server-Inbetriebnahme) fuer den Bootstrapping-Ablauf.
     auth_enabled: bool = True
 
     # OIDC-Zugangsdaten fuer die Keycloak-Anbindung. Reihenfolge beim
     # erstmaligen Aufsetzen: Keycloak starten -> Client-Secret aus der
     # Admin-Konsole kopieren -> hier eintragen -> App (neu) starten.
-    # Siehe README.md, Abschnitt 8.
+    # Siehe docs/BETRIEB.md, Server-Inbetriebnahme.
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
     oidc_client_secret: str | None = None
@@ -73,6 +74,7 @@ class Settings(BaseSettings):
     oidc_issuer_internal: str | None = None
 
     #eingeschraenkter Keycloak-Service-Account
+    keycloak_admin_enabled: bool = False
     keycloak_admin_client_id: str = "pflege-finder-admin"
     keycloak_admin_client_secret: str | None = None
     

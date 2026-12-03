@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Erzeugt ein selbstsigniertes TLS-Zertifikat für die lokale Entwicklung /
 # Demo-Umgebung. NICHT für den Produktivbetrieb geeignet - dort übernimmt
-# Let's Encrypt / certbot die Zertifikatsausstellung (siehe README).
+# Let's Encrypt / certbot die Zertifikatsausstellung (siehe docs/NGINX.md).
 set -euo pipefail
 
 CERT_DIR="$(dirname "$0")/../nginx/certs"
