@@ -1471,6 +1471,310 @@ button:disabled {
   margin-top: 1.25rem;
 }
 
+.user-menu-button[aria-expanded="true"] {
+  border-color: var(--line);
+  background: var(--page-bg);
+  color: var(--text-main);
+}
+
+/* Aktionen-Menü (im body, fest positioniert) */
+.user-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--panel-bg);
+  box-shadow: 0 12px 32px rgba(23, 44, 59, 0.16);
+}
+
+.user-menu-item {
+  display: block;
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.user-menu-item[hidden] {
+  display: none;
+}
+
+.user-menu-item:hover,
+.user-menu-item:focus {
+  background: var(--accent-soft);
+  color: var(--accent-darker);
+  outline: none;
+}
+
+.user-menu-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.user-menu-item.is-danger {
+  color: var(--danger);
+}
+
+.user-menu-item.is-danger:hover,
+.user-menu-item.is-danger:focus {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.user-menu-separator {
+  height: 1px;
+  margin: 0.35rem 0.25rem;
+  background: var(--line);
+}
+
+/* Dialoge */
+.user-dialog {
+  width: min(480px, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.5rem;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--panel-bg);
+  color: var(--text-main);
+  box-shadow: 0 24px 60px rgba(23, 44, 59, 0.25);
+}
+
+.user-dialog::backdrop {
+  background: rgba(23, 44, 59, 0.45);
+}
+
+.user-dialog h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.15rem;
+}
+
+.user-dialog-lead {
+  margin: 0 0 1rem;
+  color: var(--text-main);
+}
+
+.user-dialog .form-field {
+  margin-bottom: 0.85rem;
+}
+
+.user-dialog-message:empty {
+  min-height: 0;
+  margin: 0;
+}
+
+.user-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+.user-dialog-actions form {
+  margin: 0;
+}
+
+.user-dialog-notice {
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+}
+
+.user-dialog-code {
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+  background: var(--page-bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-main);
+}
+
+.action-button:disabled,
+.secondary-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.action-button.is-danger {
+  background: var(--danger);
+}
+
+.action-button.is-danger:hover:not(:disabled) {
+  background: #8f2c25;
+}
+
+.user-group-options {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.user-group-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.user-group-option:has(input:checked) {
+  border-color: var(--accent-dark);
+  background: var(--accent-soft);
+}
+
+.user-group-option input {
+  margin: 0.2rem 0 0;
+  accent-color: var(--accent-dark);
+}
+
+.user-group-option strong,
+.user-group-option .field-help {
+  display: block;
+}
+
+.temporary-password-value {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 0.35rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--page-bg);
+  color: var(--text-main);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.95rem;
+  letter-spacing: 0.02em;
+}
+
+#temporary-password-dialog label {
+  display: block;
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+#temporary-password-warning {
+  margin: 0 0 0.75rem;
+}
+
+/* Seitenleiste „Benutzer anlegen“ */
+.user-drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+
+.user-drawer[hidden] {
+  display: none;
+}
+
+.user-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(23, 44, 59, 0.35);
+}
+
+.user-drawer-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 100%);
+  padding: 1.5rem;
+  overflow-y: auto;
+  background: var(--panel-bg);
+  box-shadow: -12px 0 40px rgba(23, 44, 59, 0.2);
+  animation: user-drawer-in 0.18s ease-out;
+}
+
+@keyframes user-drawer-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .user-drawer-panel {
+    animation: none;
+  }
+}
+
+.user-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.user-drawer-header h3 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.user-drawer-close {
+  width: 40px;
+  height: 40px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.user-drawer-close:hover {
+  border-color: var(--line);
+  color: var(--text-main);
+}
+
+body.user-drawer-open {
+  overflow: hidden;
+}
+
+.user-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 0.75rem;
+}
+
+.user-create-form .form-message:empty {
+  min-height: 0;
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .user-drawer-panel {
+    width: 100%;
+    padding: 1.25rem 1rem;
+    box-shadow: none;
+  }
+
+  .user-form-row {
+    grid-template-columns: 1fr;
+  }
+
+  .user-dialog {
+    padding: 1.25rem 1rem;
+  }
+
+  .user-dialog-actions > * {
+    flex: 1 1 auto;
+  }
+}
+
 @media (max-width: 760px) {
   .users-heading {
     align-items: flex-start;

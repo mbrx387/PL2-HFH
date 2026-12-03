@@ -536,16 +536,70 @@
                 </section>
 
                 <aside id="user-drawer" class="user-drawer" aria-labelledby="user-drawer-title" hidden>
+                    <div class="user-drawer-backdrop" data-drawer-close></div>
                     <div class="user-drawer-panel">
-                        <h3 id="user-drawer-title">Benutzer anlegen</h3>
-                        <form id="user-create-form" class="user-create-form"></form>
+                        <div class="user-drawer-header">
+                            <h3 id="user-drawer-title">Benutzer anlegen</h3>
+                            <button type="button" class="user-drawer-close" data-drawer-close aria-label="Seitenleiste schließen">×</button>
+                        </div>
+                        <form id="user-create-form" class="user-create-form">
+                            <div class="user-form-row">
+                                <div class="form-field">
+                                    <label for="user-create-first-name">Vorname</label>
+                                    <input id="user-create-first-name" name="firstName" maxlength="100" autocomplete="off">
+                                </div>
+                                <div class="form-field">
+                                    <label for="user-create-last-name">Nachname</label>
+                                    <input id="user-create-last-name" name="lastName" maxlength="100" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="form-field">
+                                <label for="user-create-username">Benutzername</label>
+                                <input id="user-create-username" name="username" required minlength="3" maxlength="100" pattern="[a-zA-Z0-9._@\-]+" autocomplete="off" spellcheck="false" aria-describedby="user-create-username-help">
+                                <p class="field-help" id="user-create-username-help">Mindestens 3 Zeichen: Buchstaben, Ziffern, Punkt, Unterstrich, @ oder Bindestrich.</p>
+                            </div>
+                            <div class="form-field">
+                                <label for="user-create-email">E-Mail</label>
+                                <input id="user-create-email" name="email" type="email" required maxlength="254" autocomplete="off" spellcheck="false">
+                            </div>
+                            <div class="form-field">
+                                <label for="user-create-group">Gruppe</label>
+                                <select id="user-create-group" name="group" required>
+                                    <option value="Lesend">Lesend</option>
+                                    <option value="Redaktion">Redaktion</option>
+                                    <option value="Admins">Admins</option>
+                                </select>
+                            </div>
+                            <p class="field-help">Nach dem Anlegen wird ein Startpasswort angezeigt. Beim ersten Anmelden richtet die Person Passwort und Zwei-Faktor-Anmeldung selbst ein.</p>
+                            <p id="user-create-message" class="form-message" role="alert"></p>
+                            <div class="form-actions">
+                                <button type="button" class="secondary-button" data-drawer-close>Abbrechen</button>
+                                <button type="submit" class="action-button">Benutzer anlegen</button>
+                            </div>
+                        </form>
                     </div>
                 </aside>
 
-                <dialog id="user-action-dialog" class="user-dialog"></dialog>
+                <template id="user-menu-template">
+                    <div class="user-menu" role="menu">
+                        <button type="button" class="user-menu-item" role="menuitem" tabindex="-1" data-action="group">Gruppe ändern</button>
+                        <button type="button" class="user-menu-item" role="menuitem" tabindex="-1" data-action="edit">Bearbeiten</button>
+                        <button type="button" class="user-menu-item" role="menuitem" tabindex="-1" data-action="reset-password">Passwort zurücksetzen</button>
+                        <button type="button" class="user-menu-item" role="menuitem" tabindex="-1" data-action="reset-otp">OTP zurücksetzen</button>
+                        <button type="button" class="user-menu-item" role="menuitem" tabindex="-1" data-action="unlock">Entsperren</button>
+                        <button type="button" class="user-menu-item" role="menuitem" tabindex="-1" data-action="logout">Sitzungen beenden</button>
+                        <button type="button" class="user-menu-item" role="menuitem" tabindex="-1" data-action="disable">Deaktivieren</button>
+                        <button type="button" class="user-menu-item" role="menuitem" tabindex="-1" data-action="enable">Aktivieren</button>
+                        <div class="user-menu-separator" role="separator"></div>
+                        <button type="button" class="user-menu-item is-danger" role="menuitem" tabindex="-1" data-action="delete">Löschen</button>
+                    </div>
+                </template>
 
-                <dialog id="temporary-password-dialog" class="user-dialog">
-                    <h3>Startpasswort</h3>
+                <dialog id="user-action-dialog" class="user-dialog" aria-labelledby="user-action-title"></dialog>
+
+                <dialog id="temporary-password-dialog" class="user-dialog" aria-labelledby="temporary-password-title">
+                    <h3 id="temporary-password-title">Startpasswort</h3>
+                    <p id="temporary-password-user" class="user-dialog-lead"></p>
                     <p>Wird nur jetzt angezeigt – persönlich übergeben.</p>
                     <p id="temporary-password-warning" class="form-message is-error" role="alert" hidden></p>
                     <label for="temporary-password-value">Einmalig angezeigtes Passwort</label>

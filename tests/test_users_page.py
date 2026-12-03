@@ -74,3 +74,40 @@ def test_editor_gets_no_user_admin(make_app, monkeypatch):
     assert "users.js" not in html
     assert 'id="user-drawer"' not in html
     assert 'id="view-benutzer"' not in html
+
+
+MENU_TEXTS = [
+    "Gruppe ändern", "Bearbeiten", "Passwort zurücksetzen", "OTP zurücksetzen", "Entsperren",
+    "Sitzungen beenden", "Deaktivieren", "Aktivieren", "Löschen",
+]
+
+
+def test_user_menu_template_lists_actions_in_order(admin_page):
+    section = _users_section(admin_page)
+    match = re.search(r'<template id="user-menu-template">(.*?)</template>', section, re.S)
+    assert match, "Vorlage für das Aktionen-Menü fehlt"
+    menu = match.group(1)
+    assert 'role="menu"' in menu
+    items = re.findall(r'role="menuitem"[^>]*>([^<]+)<', menu)
+    assert [text.strip() for text in items] == MENU_TEXTS
+    assert 'role="separator"' in menu
+    assert menu.index('role="separator"') < menu.index("Löschen")
+
+
+def test_action_dialog_and_password_dialog_are_native_dialogs(admin_page):
+    section = _users_section(admin_page)
+    assert re.search(r'<dialog id="user-action-dialog"', section)
+    assert re.search(r'<dialog id="temporary-password-dialog"', section)
+    assert "Wird nur jetzt angezeigt – persönlich übergeben." in section
+    assert re.search(r'<button type="button"[^>]*id="temporary-password-copy"[^>]*>Kopieren<', section)
+
+
+def test_create_drawer_has_fields_and_groups(admin_page):
+    section = _users_section(admin_page)
+    form = re.search(r'<form id="user-create-form".*?</form>', section, re.S)
+    assert form, "Formular zum Anlegen fehlt"
+    form = form.group(0)
+    for name in ("firstName", "lastName", "username", "email", "group"):
+        assert f'name="{name}"' in form
+    assert re.findall(r'<option value="(\w+)"', form) == ["Lesend", "Redaktion", "Admins"]
+    assert "Abbrechen" in form
