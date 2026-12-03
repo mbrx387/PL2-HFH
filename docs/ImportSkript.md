@@ -116,7 +116,7 @@ BACKUP_DIR=/sicherer/pfad RETENTION_DAYS=30 ./scripts/backup_db.sh
 
 Das Skript erstellt **keinen Cronjob**. Ein Beispiel für den täglichen Aufruf
 um 03:30 Uhr und Anleitungen zum Wiederherstellen und Testen stehen in
-[keycloak/README.md](../keycloak/README.md#11-backups-und-wiederherstellung).
+[BETRIEB.md](BETRIEB.md#datenbank-backups-und-wiederherstellung).
 Die Backups enthalten Datenbankinhalte und sind vertraulich. Sie liegen
 zunächst nur auf dem Server; eine zusätzliche Kopie an einem getrennten,
 sicheren Speicherort muss separat eingerichtet werden. `.env`-Dateien,

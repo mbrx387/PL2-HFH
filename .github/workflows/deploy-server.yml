@@ -131,7 +131,7 @@ jobs:
             done
             if [ -n "$missing" ]; then
               echo "::error::In /opt/pl2-hfh/.env fehlen oder sind Platzhalter:$missing"
-              echo "Siehe .env.example und README.md, Abschnitt 8."
+              echo "Siehe .env.example und docs/BETRIEB.md, Server-Inbetriebnahme."
               exit 1
             fi
             # Nicht beim Start erzwungen (die App startet auch ohne), aber die
@@ -178,7 +178,7 @@ jobs:
               src="$(docker compose --profile sso config --format json \
                 | python3 -c 'import json,sys; t=sys.argv[1]; v=json.load(sys.stdin)["services"]["nginx"].get("volumes",[]); print(next((x.get("source","") for x in v if x.get("target")==t),""))' "$target")"
               if [ "$src" != "$expected" ]; then
-                echo "::warning::nginx liest $target aus '$src' statt aus $expected (Override-Datei?) - siehe nginx/README.md, Abschnitt 8."
+                echo "::warning::nginx liest $target aus '$src' statt aus $expected (Override-Datei?) - siehe docs/NGINX.md, Änderungen an der Konfiguration."
               fi
             done
             # nginx bindet nginx/htpasswd.monitoring als Datei ein. Fehlt sie,

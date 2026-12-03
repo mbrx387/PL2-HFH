@@ -10,7 +10,7 @@
 # Einrichtung auf dem Server (einmalig, als root):
 #   install -m 755 /opt/pl2-hfh/scripts/certbot-deploy-hook.sh \
 #     /etc/letsencrypt/renewal-hooks/deploy/pl2-hfh-nginx.sh
-# Ausfuehrlich: nginx/README.md, Abschnitt "certbot".
+# Ausfuehrlich: docs/NGINX.md, Abschnitt "certbot".
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/pl2-hfh}"
@@ -24,7 +24,7 @@ APP_DIR="${APP_DIR:-/opt/pl2-hfh}"
 # APP_PUBLIC_URL geschrieben), sonst wie bisher projekthfh.tech.
 # Vor dem ersten Deploy (erstes Zertifikat auf einem neuen Server) fehlt
 # PUBLIC_HOST noch - dann wie der Deploy aus APP_PUBLIC_URL ableiten.
-# Voraussetzung: certbot --cert-name == Hostname (so in nginx/README.md).
+# Voraussetzung: certbot --cert-name == Hostname (so in docs/NGINX.md).
 if [ -z "${CERT_NAME:-}" ] && [ -f "$APP_DIR/.env" ]; then
   CERT_NAME="$(grep -E '^PUBLIC_HOST=' "$APP_DIR/.env" | tail -n1 | cut -d= -f2- || true)"
   if [ -z "$CERT_NAME" ]; then

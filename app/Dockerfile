@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 FROM python:3.14-slim AS runtime
 
-# Non-root User: Container läuft nicht als root (Härtung, siehe README).
+# Non-root User: Container läuft nicht als root (Härtung, siehe docs/ARCHITEKTUR.md, Sicherheitskonzept).
 RUN groupadd --system app && useradd --system --gid app --create-home app
 
 ENV PATH="/opt/venv/bin:$PATH" \
