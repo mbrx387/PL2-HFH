@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     oidc_issuer_internal: str | None = None
 
     #eingeschraenkter Keycloak-Service-Account
+    keycloak_admin_enabled: bool = False
     keycloak_admin_client_id: str = "pflege-finder-admin"
     keycloak_admin_client_secret: str | None = None
     

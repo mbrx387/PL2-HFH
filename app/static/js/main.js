@@ -107,6 +107,10 @@ async function api(path, options = {}) {
     ...options,
   });
   const type = res.headers.get("content-type") || "";
+  if (res.status === 401) {
+    window.location.reload();
+    throw new Error("Sitzung abgelaufen – bitte erneut anmelden.");
+  }
   if (res.redirected || (res.status !== 204 && !type.includes("application/json"))) {
     window.location.reload();
     throw new Error("Sitzung abgelaufen – bitte erneut anmelden.");
@@ -954,19 +958,30 @@ async function loadUsers() {
         });
          actions.appendChild(groupSelect);
        actions.appendChild(saveGroupButton);
-        for (const [endpoint, label] of [["logout", "Sitzungen beenden"], ["reset-otp", "OTP zurücksetzen"]]) {
+      for (const [endpoint, label] of [
+        ["logout", "Sitzungen beenden"],
+        ["reset-otp", "OTP zurücksetzen"],
+        ["reset-password", "Passwort zurücksetzen"],
+      ]) {
         const action = el("button", "secondary-button", label);
         action.type = "button";
+        const recovery = endpoint !== "logout";
+        action.disabled = recovery && (user.is_self || !user.enabled || !user.group || user.group === "Admins");
         action.addEventListener("click", async () => {
-          if (!confirm(`${label}: ${user.username}?`)) return;
+          const question = recovery ? `Identität von „${user.username}“ geprüft? ${label}?` : `${label}: ${user.username}?`;
+          if (!confirm(question)) return;
           action.disabled = true;
           try {
-            await api(`/api/admin/users/${encodeURIComponent(user.id)}/${endpoint}`, {
+            const result = await api(`/api/admin/users/${encodeURIComponent(user.id)}/${endpoint}`, {
               method: "POST", headers: {"X-CSRF-Token": adminCsrf},
             });
+            if (endpoint === "reset-password") showTemporaryPassword(result);
             setMessage(message, "Aktion in Keycloak ausgeführt.", "success");
-          } catch (error) { setMessage(message, error.message, "error"); }
-          finally { action.disabled = false; }
+          } catch (error) {
+            setMessage(message, error.message, "error");
+          } finally {
+            action.disabled = false;
+          }
         });
         actions.appendChild(action);
       }
@@ -984,6 +999,19 @@ async function loadUsers() {
   }
 }
 
+function showTemporaryPassword(result) {
+  const dialog = $("temporary-password-dialog");
+  const field = $("temporary-password-value");
+  if (!result?.temporary_password) throw new Error("Kein Startpasswort erhalten. Konto prüfen.");
+  field.value = result.temporary_password;
+  // Hinweis z. B. wenn das Beenden der Sitzungen fehlgeschlagen ist.
+  const warning = $("temporary-password-warning");
+  warning.textContent = result.warning || "";
+  warning.hidden = !result.warning;
+  dialog.showModal();
+  field.select();
+}
+
 // Formular sendet Daten an FastAPI; Keycloak wird nicht im Browser angesprochen.
 async function createUser(event) {
   event.preventDefault();
@@ -993,18 +1021,19 @@ async function createUser(event) {
   button.disabled = true;
 
   try {
-    await api("/api/admin/users", {
+    const result = await api("/api/admin/users", {
       method: "POST",
       // CSRF-Schutz
       headers: { "Content-Type": "application/json", "X-CSRF-Token": adminCsrf },
       body: JSON.stringify({
         username: $("user-username").value.trim(),
         email: $("user-email").value.trim(),
-        password: $("user-password").value,
+        // Startpasswort wird vom Server erzeugt.
         group: $("user-group").value,
       }),
     });
     form.reset();
+    showTemporaryPassword(result);
     setMessage(message, "Benutzer erfolgreich angelegt.", "success");
     await loadUsers();
   } catch (error) {
@@ -1021,6 +1050,11 @@ async function createUser(event) {
 function bindEvents() {
  // Admin-Funktionen nur binden, wenn der Bereich vorhanden ist.
   if (canManageUsers) {
+    $("temporary-password-dialog").addEventListener("close", () => {
+      $("temporary-password-value").value = "";
+      $("temporary-password-warning").textContent = "";
+      $("temporary-password-warning").hidden = true;
+    });
     const userForm = $("user-create-form");
     const usersRefresh = $("users-refresh");
     if (userForm) userForm.addEventListener("submit", createUser);
