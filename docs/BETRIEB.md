@@ -261,15 +261,25 @@ auf INT, dann auf PROD (Server `/opt/pl2-hfh`, User `deploy`):
    `KEYCLOAK_ADMIN_CLIENT_SECRET=<Secret>` (Keycloak-Admin-Konsole, Client
    `pflege-finder-admin`, Tab *Credentials*). Die Admin-Konsole ist nur per
    SSH-Tunnel erreichbar (siehe Phase 3).
-2. Rechte des Service-Accounts prüfen:
+2. Rechte des Service-Accounts prüfen. Zuerst im Container anmelden (ohne `-T`,
+   damit die Passwortabfrage klappt; nötig nach jedem Neustart, sonst meldet
+   `kcadm.sh` „No server specified“, siehe `keycloak/README.md`):
    ```bash
    cd /opt/pl2-hfh
+   docker compose exec keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080/idp --realm master --user admin
+   ```
+   Meldet `kcadm.sh` danach „Invalid token issuer“ (im Realm `master` ist eine
+   `frontendUrl` gesetzt), denselben Anmeldebefehl noch einmal ausführen.
+   Dann die Rechte abfragen:
+   ```bash
    docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get-roles -r hfh-pflege --uusername service-account-pflege-finder-admin --cclientid realm-management
    ```
    Erwartet: `view-users`, `manage-users`, `query-groups`. Fehlt eine Rolle,
    sie dem Service-Account im Client `realm-management` zuweisen.
 3. In der `.env` `KEYCLOAK_ADMIN_ENABLED=true` setzen.
 4. App neu starten: `docker compose up -d app`.
+   Auf PROD wird `KEYCLOAK_ADMIN_ENABLED` erst eingeschaltet, nachdem die neue
+   Oberfläche (Etappe 3) gemergt ist.
 5. Als Admin anmelden: Menüpunkt „Benutzer“ ist sichtbar, die Liste lädt.
    Ist die Keycloak-Verwaltung nicht erreichbar oder fehlen Rechte, bleibt der
    Bereich aus bzw. zeigt eine Fehlermeldung (503).
