@@ -3,7 +3,7 @@
  * Nutzt die globalen Helfer aus main.js: $, el, api, setMessage, adminCsrf.
  *
  * Abschnitte: Liste · Aktionen (API) · Menü „⋯“ · Rückfrage-Dialog ·
- * Einzelaktionen · Startpasswort · Seitenleiste „Benutzer anlegen“.
+ * Einzelaktionen · Startpasswort · Seitenleiste „Benutzer anlegen“ · Protokoll.
  */
 (() => {
   "use strict";
@@ -797,8 +797,81 @@
     await finishAction(`${name} wurde angelegt.`, result?.id || null);
   });
 
-  window.UserAdmin = { load };
+  /* ---------------------------------------------------------------- */
+  /* Protokoll                                                         */
+  /* ---------------------------------------------------------------- */
+
+  const AUDIT_PAGE = 20;
+  const AUDIT_TEXTS = {
+    create_user: "hat angelegt:",
+    update_group: "hat Gruppe geändert:",
+    update_profile: "hat bearbeitet:",
+    reset_password: "hat Passwort zurückgesetzt:",
+    reset_otp: "hat OTP zurückgesetzt:",
+    unlock_user: "hat entsperrt:",
+    logout_user: "hat Sitzungen beendet:",
+    disable_user: "hat deaktiviert:",
+    enable_user: "hat aktiviert:",
+    delete_user: "hat gelöscht:",
+  };
+  const audit = { oldestId: null, request: 0 };
+
+  // „TT.MM. HH:MM“ in Ortszeit; ungültige Zeitangaben bleiben leer.
+  function formatAuditTime(iso) {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    const two = (value) => String(value).padStart(2, "0");
+    return `${two(date.getDate())}.${two(date.getMonth() + 1)}. ${two(date.getHours())}:${two(date.getMinutes())}`;
+  }
+
+  function auditRow(entry) {
+    const text = [
+      entry.actor_username,
+      AUDIT_TEXTS[entry.action] || entry.action,
+      entry.target_username,
+      entry.detail,
+    ].filter(Boolean).join(" ");
+    const item = el("li", "users-audit-item");
+    item.append(el("span", "users-audit-time", formatAuditTime(entry.created_at)), ` · ${text}`);
+    return item;
+  }
+
+  // append=false: Protokoll von vorn laden; append=true: ältere Einträge anhängen.
+  async function loadAudit(append) {
+    const request = ++audit.request;
+    const message = $("users-audit-message");
+    const more = $("users-audit-more");
+    const query = new URLSearchParams({ limit: String(AUDIT_PAGE) });
+    if (append && audit.oldestId !== null) query.set("before", String(audit.oldestId));
+    more.disabled = true;
+    try {
+      const entries = await api(`/api/admin/audit?${query}`);
+      if (request !== audit.request) return;
+      if (!Array.isArray(entries)) throw new Error("Ungültige Antwort der Protokoll-API.");
+      const listNode = $("users-audit-list");
+      if (!append) listNode.replaceChildren();
+      listNode.append(...entries.map(auditRow));
+      if (entries.length) audit.oldestId = Math.min(...entries.map((entry) => entry.id));
+      else if (!append) audit.oldestId = null;
+      setMessage(message, listNode.children.length ? "" : "Noch keine Einträge im Protokoll.");
+      more.hidden = entries.length < AUDIT_PAGE;
+    } catch (error) {
+      if (request !== audit.request) return;
+      setMessage(message, `Protokoll konnte nicht geladen werden: ${error.message}`, "error");
+    } finally {
+      if (request === audit.request) more.disabled = false;
+      audit.section.hidden = false;
+    }
+  }
+
+  audit.section = $("users-audit-more").closest(".users-audit");
+  $("users-audit-more").addEventListener("click", () => loadAudit(true));
+
+  window.UserAdmin = { load, reloadAudit: () => loadAudit(false) };
 
   // main.js zeigt die Startansicht, bevor dieses Skript läuft.
-  if (!view.hidden) load();
+  if (!view.hidden) {
+    load();
+    loadAudit(false);
+  }
 })();

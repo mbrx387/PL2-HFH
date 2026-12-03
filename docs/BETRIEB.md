@@ -251,6 +251,39 @@ Werte von INT übernehmen. Die Werte trägst nur du ein.
 
 ---
 
+## Benutzerverwaltung einschalten
+
+Die Benutzerverwaltung (Menüpunkt „Benutzer“, nur für Admins) ist ab Werk aus.
+Sie nutzt den Keycloak-Service-Account `pflege-finder-admin`. Einschalten, erst
+auf INT, dann auf PROD (Server `/opt/pl2-hfh`, User `deploy`):
+
+1. Das Secret des Clients `pflege-finder-admin` in der `.env` eintragen:
+   `KEYCLOAK_ADMIN_CLIENT_SECRET=<Secret>` (Keycloak-Admin-Konsole, Client
+   `pflege-finder-admin`, Tab *Credentials*). Die Admin-Konsole ist nur per
+   SSH-Tunnel erreichbar (siehe Phase 3).
+2. Rechte des Service-Accounts prüfen:
+   ```bash
+   cd /opt/pl2-hfh
+   docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get-roles -r hfh-pflege --uusername service-account-pflege-finder-admin --cclientid realm-management
+   ```
+   Erwartet: `view-users`, `manage-users`, `query-groups`. Fehlt eine Rolle,
+   sie dem Service-Account im Client `realm-management` zuweisen.
+3. In der `.env` `KEYCLOAK_ADMIN_ENABLED=true` setzen.
+4. App neu starten: `docker compose up -d app`.
+5. Als Admin anmelden: Menüpunkt „Benutzer“ ist sichtbar, die Liste lädt.
+   Ist die Keycloak-Verwaltung nicht erreichbar oder fehlen Rechte, bleibt der
+   Bereich aus bzw. zeigt eine Fehlermeldung (503).
+
+**Erwartet beim ersten Deploy dieser Funktion:** Alle bestehenden
+Login-Sitzungen werden einmal beendet (Sitzungen ohne `login_at` müssen sich neu
+anmelden). Das ist gewollt, kein Fehler.
+
+**Ausschalten:** `KEYCLOAK_ADMIN_ENABLED=false`, dann `docker compose up -d app`.
+
+Ablauf für eine Vorführung: `docs/DEMO_BENUTZERVERWALTUNG.md`.
+
+---
+
 ## Phase 4: Betrieb
 
 **Jede Änderung:** PR → INT prüfen (`projekthfh.tech`) → Merge → INT und PROD

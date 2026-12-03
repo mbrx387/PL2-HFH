@@ -161,7 +161,10 @@ function showView(name) {
   if (name === "historie" || name === "dashboard") loadMailHistory();
 
   // Benutzerliste lädt users.js (nur für Admins eingebunden).
-  if (name === "benutzer") window.UserAdmin?.load();
+  if (name === "benutzer") {
+    window.UserAdmin?.load();
+    window.UserAdmin?.reloadAudit?.();
+  }
   window.scrollTo(0, 0);
 }
 

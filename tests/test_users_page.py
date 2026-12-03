@@ -10,6 +10,7 @@ USER_IDS = [
     "user-create-open", "user-drawer", "user-create-form",
     "temporary-password-dialog", "temporary-password-value", "temporary-password-copy",
     "user-action-dialog", "users-audit-list", "users-audit-more",
+    "users-audit-message",
 ]
 
 
